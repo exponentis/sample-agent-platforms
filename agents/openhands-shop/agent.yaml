@@ -1,0 +1,9 @@
+# openhands-shop: the sample shop agent on OpenHands. Its id is this folder's name; its deployment values
+# (framework, image, port) are its agent.env's, not repeated here.
+
+build:
+  entry: openhands_agent:served          # module:name, the native agent or its builder
+
+needs:
+  sessions: {}                         # its part of the platform's sessions store
+  # model: claude-sonnet-5-5           # optional: else the platform's MODELS__DEFAULT__ID

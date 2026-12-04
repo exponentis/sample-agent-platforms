@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "An agent function's event",
+  "$ref": "#/$defs/event",
+  "$defs": {
+    "event": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/event_message"
+        },
+        {
+          "$ref": "#/$defs/event_decide"
+        },
+        {
+          "$ref": "#/$defs/event_recover"
+        },
+        {
+          "$ref": "#/$defs/event_stop"
+        },
+        {
+          "$ref": "#/$defs/event_stop_task"
+        },
+        {
+          "$ref": "#/$defs/event_wake"
+        },
+        {
+          "$ref": "#/$defs/event_end"
+        },
+        {
+          "$ref": "#/$defs/event_delete"
+        },
+        {
+          "$ref": "#/$defs/event_state"
+        }
+      ],
+      "description": "One kind of event: what it asks, of which session. Two kinds at once are refused"
+    },
+    "event_message": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "user_id",
+        "message"
+      ],
+      "additionalProperties": false,
+      "description": "A run of the message: in a new session, or in the one named"
+    },
+    "event_decide": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "approve": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "decisions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/decision"
+          }
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id"
+      ],
+      "additionalProperties": false,
+      "description": "The run waiting in the session goes on: its calls approved, denied, or decided with edited arguments or a reason",
+      "anyOf": [
+        {
+          "required": [
+            "approve"
+          ]
+        },
+        {
+          "required": [
+            "deny"
+          ]
+        },
+        {
+          "required": [
+            "decisions"
+          ]
+        }
+      ]
+    },
+    "event_recover": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "recover": {
+          "const": true
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "recover"
+      ],
+      "additionalProperties": false,
+      "description": "A durable run cut short goes on from its last saved step"
+    },
+    "event_stop": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "stop": {
+          "const": true
+        },
+        "tasks": {
+          "type": "boolean",
+          "description": "false: the session's background tasks kept going"
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "stop"
+      ],
+      "additionalProperties": false,
+      "description": "The run in progress in the session asked to stop; answered at once"
+    },
+    "event_stop_task": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "stop": {
+          "const": true
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "stop",
+        "call"
+      ],
+      "additionalProperties": false,
+      "description": "The background task running that call stopped, where the framework runs tools in the background (else 400)"
+    },
+    "event_wake": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "woken": {
+          "const": true
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "woken"
+      ],
+      "additionalProperties": false,
+      "description": "A turn with no message: the session's background tasks ended, followed up, where the framework runs tools in the background (else 400)"
+    },
+    "event_end": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "end": {
+          "const": true
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "end"
+      ],
+      "additionalProperties": false,
+      "description": "The session's sandbox released, its conversation kept"
+    },
+    "event_delete": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "delete": {
+          "const": true
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "delete"
+      ],
+      "additionalProperties": false,
+      "description": "The session ended, and what's kept of it deleted"
+    },
+    "event_state": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user: whoever calls the function has checked it (the server: its bearer token's subject)"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "state": {
+          "const": true
+        }
+      },
+      "required": [
+        "user_id",
+        "session_id",
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "How the session stands, read without a run"
+    },
+    "decision": {
+      "type": "object",
+      "properties": {
+        "approved": {
+          "type": "boolean",
+          "description": "Absent: denied"
+        },
+        "arguments": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Edited, where the framework lets them be"
+        },
+        "why": {
+          "type": "string",
+          "description": "Why it was denied, said to the model"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    }
+  }
+}

@@ -1,0 +1,848 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "An agent's server",
+    "version": "0.2.0",
+    "description": "One route: a JSON request in, a JSON answer or a stream of pieces out. Each call's user is its bearer token's subject, checked against the platform's identity provider; health and a preflight need none."
+  },
+  "paths": {
+    "/": {
+      "post": {
+        "summary": "An event: a run, a decision on one that waits, a recovery, a stop, an end, a delete, a state read",
+        "description": "Its user, its bearer token's subject. Answered as JSON; streamed as Server-Sent Events where it accepts text/event-stream and the framework streams. Any path. Where the platform's way in says (ingress.refusal_status: 200 on AgentCore Runtime), every refusal comes with that status, its own in its body.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Its answer, or its stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/result"
+                    },
+                    {
+                      "$ref": "#/components/schemas/stopped"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ended"
+                    },
+                    {
+                      "$ref": "#/components/schemas/deleted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/session_state"
+                    }
+                  ]
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/piece"
+                    },
+                    {
+                      "$ref": "#/components/schemas/stopped"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ended"
+                    },
+                    {
+                      "$ref": "#/components/schemas/deleted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/session_state"
+                    }
+                  ],
+                  "description": "Each event's data, one JSON object: a run's pieces, its result last; a stop's, an end's, a delete's or a state read's answer, alone"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed (a request that names a user_id too), or asks what the framework doesn't offer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/refusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer token: who's calling isn't known. Nothing of the request is read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing waits in the session, nothing was cut short, a message while a run waits, or a call of the session's in progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/refusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server's own failure, or its agent's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/failed"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Its health (any path)",
+        "responses": {
+          "200": {
+            "description": "Serving",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/health"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      },
+      "options": {
+        "summary": "A browser's preflight, where the platform has origins (ingress.origins)",
+        "responses": {
+          "204": {
+            "description": "The origin is allowed"
+          },
+          "403": {
+            "description": "An origin not allowed, or none set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/refusal"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "answered",
+              "waiting",
+              "limit",
+              "failed",
+              "stopped"
+            ]
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The answer as data, where the agent gives one"
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "arguments": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "arguments"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The calls waiting for a decision (`waiting`)"
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "input_tokens": {
+                "type": "integer"
+              },
+              "output_tokens": {
+                "type": "integer"
+              },
+              "cost": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "input_tokens",
+              "output_tokens",
+              "cost"
+            ],
+            "additionalProperties": false
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "answer",
+          "data",
+          "pending",
+          "usage",
+          "session_id",
+          "run_id",
+          "error"
+        ],
+        "additionalProperties": false,
+        "description": "How a run ended"
+      },
+      "session_state": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "idle",
+              "running",
+              "waiting",
+              "cut_short"
+            ],
+            "description": "idle: no run going; running: a call of the session's in progress here; waiting: a run waits for a decision on `pending`; cut_short: a run's process went mid-run (recover goes on with it)"
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "arguments": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "arguments"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's last answer, where the conversation ends with one"
+          },
+          "tasks": {
+            "type": "boolean",
+            "description": "Its background tasks still running here"
+          }
+        },
+        "required": [
+          "state",
+          "pending",
+          "answer",
+          "tasks"
+        ],
+        "additionalProperties": false,
+        "description": "How a session stands, read without a run. How its last run ended isn't kept by every framework, so isn't here"
+      },
+      "decision": {
+        "type": "object",
+        "properties": {
+          "approved": {
+            "type": "boolean",
+            "description": "Absent: denied"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Edited, where the framework lets them be"
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it was denied, said to the model"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "session_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      },
+      "request": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/request_message"
+          },
+          {
+            "$ref": "#/components/schemas/request_decide"
+          },
+          {
+            "$ref": "#/components/schemas/request_recover"
+          },
+          {
+            "$ref": "#/components/schemas/request_stop"
+          },
+          {
+            "$ref": "#/components/schemas/request_stop_task"
+          },
+          {
+            "$ref": "#/components/schemas/request_wake"
+          },
+          {
+            "$ref": "#/components/schemas/request_end"
+          },
+          {
+            "$ref": "#/components/schemas/request_delete"
+          },
+          {
+            "$ref": "#/components/schemas/request_state"
+          }
+        ],
+        "description": "One kind of event: what it asks, of which session. Two kinds at once are refused (400). Its user, its bearer token's: a request that names one is refused"
+      },
+      "request_message": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false,
+        "description": "A run of the message: in a new session, or in the one named"
+      },
+      "request_decide": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "approve": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deny": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "decisions": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/decision"
+            }
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false,
+        "description": "The run waiting in the session goes on: its calls approved, denied, or decided with edited arguments or a reason",
+        "anyOf": [
+          {
+            "required": [
+              "approve"
+            ]
+          },
+          {
+            "required": [
+              "deny"
+            ]
+          },
+          {
+            "required": [
+              "decisions"
+            ]
+          }
+        ]
+      },
+      "request_recover": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "recover": {
+            "const": true
+          }
+        },
+        "required": [
+          "session_id",
+          "recover"
+        ],
+        "additionalProperties": false,
+        "description": "A durable run cut short goes on from its last saved step"
+      },
+      "request_stop": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "stop": {
+            "const": true
+          },
+          "tasks": {
+            "type": "boolean",
+            "description": "false: the session's background tasks kept going"
+          }
+        },
+        "required": [
+          "session_id",
+          "stop"
+        ],
+        "additionalProperties": false,
+        "description": "The run in progress in the session asked to stop; answered at once"
+      },
+      "request_stop_task": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "stop": {
+            "const": true
+          },
+          "call": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id",
+          "stop",
+          "call"
+        ],
+        "additionalProperties": false,
+        "description": "The background task running that call stopped, where the framework runs tools in the background (else 400)"
+      },
+      "request_wake": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "woken": {
+            "const": true
+          }
+        },
+        "required": [
+          "session_id",
+          "woken"
+        ],
+        "additionalProperties": false,
+        "description": "A turn with no message: the session's background tasks ended, followed up, where the framework runs tools in the background (else 400)"
+      },
+      "request_end": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "end": {
+            "const": true
+          }
+        },
+        "required": [
+          "session_id",
+          "end"
+        ],
+        "additionalProperties": false,
+        "description": "The session's sandbox released, its conversation kept"
+      },
+      "request_delete": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "delete": {
+            "const": true
+          }
+        },
+        "required": [
+          "session_id",
+          "delete"
+        ],
+        "additionalProperties": false,
+        "description": "The session ended, and what's kept of it deleted"
+      },
+      "request_state": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/session_id"
+          },
+          "state": {
+            "const": true
+          }
+        },
+        "required": [
+          "session_id",
+          "state"
+        ],
+        "additionalProperties": false,
+        "description": "How the session stands, read without a run"
+      },
+      "piece": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/piece_text"
+          },
+          {
+            "$ref": "#/components/schemas/piece_tool_call"
+          },
+          {
+            "$ref": "#/components/schemas/piece_tool_output"
+          },
+          {
+            "$ref": "#/components/schemas/piece_tool_result"
+          },
+          {
+            "$ref": "#/components/schemas/piece_result"
+          },
+          {
+            "$ref": "#/components/schemas/piece_error"
+          }
+        ],
+        "description": "A streamed run's piece: its text and its tools' activity as they come, then its result; or, where it failed once begun, an error"
+      },
+      "piece_text": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "piece_tool_call": {
+        "type": "object",
+        "properties": {
+          "tool_call": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "arguments"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "tool_call"
+        ],
+        "additionalProperties": false
+      },
+      "piece_tool_output": {
+        "type": "object",
+        "properties": {
+          "tool_output": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "data": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "data"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "tool_output"
+        ],
+        "additionalProperties": false
+      },
+      "piece_tool_result": {
+        "type": "object",
+        "properties": {
+          "tool_result": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "enum": [
+                  "success",
+                  "error"
+                ]
+              },
+              "content": {
+                "description": "Its text; or, where it gave more, its parts: each {text}, {json} or {kind}"
+              },
+              "background": {
+                "const": true,
+                "description": "What the model was told at once; the call's own result comes later, the same id"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "tool_result"
+        ],
+        "additionalProperties": false
+      },
+      "piece_result": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/result"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "piece_error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What went wrong once the stream began: its last piece"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "stopped": {
+        "type": "object",
+        "properties": {
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "additionalProperties": false,
+        "description": "Whether a run (or the background task) was asked to stop"
+      },
+      "ended": {
+        "type": "object",
+        "properties": {
+          "ended": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ended"
+        ],
+        "additionalProperties": false,
+        "description": "Whether a sandbox was released"
+      },
+      "deleted": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "const": true
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "refusal": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "refused"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "malformed",
+              "unauthenticated",
+              "not_offered",
+              "busy",
+              "in_progress",
+              "run_waits",
+              "nothing_waits",
+              "nothing_cut_short",
+              "nothing_ended",
+              "origin_not_allowed"
+            ],
+            "description": "What it was, for a caller to act on: malformed (400); unauthenticated (401: no valid bearer token); not_offered (400: the framework hasn't it); busy (409: a call of the session's in progress, try again); in_progress (409: a run or a background task still going, stop it first); run_waits (409: decide first); nothing_waits, nothing_cut_short, nothing_ended (409: nothing to go on with); origin_not_allowed (403, a preflight)"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "code",
+          "reason",
+          "error"
+        ],
+        "additionalProperties": false,
+        "description": "A refusal: its HTTP status (`code`), its reason, and why in words"
+      },
+      "failed": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "failed"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "error"
+        ],
+        "additionalProperties": false,
+        "description": "The server's own failure, or its agent's, not the event's"
+      },
+      "health": {
+        "type": "object",
+        "required": [
+          "ok",
+          "status",
+          "framework"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "status": {
+            "enum": [
+              "Healthy",
+              "HealthyBusy"
+            ]
+          },
+          "framework": {
+            "type": "string",
+            "description": "The agent's framework: openhands, strands"
+          }
+        },
+        "description": "Serving; HealthyBusy while a call is in progress, or a session's background tasks run"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "The platform's identity provider's token (identity.issuer), for one of its audience"
+      }
+    }
+  }
+}

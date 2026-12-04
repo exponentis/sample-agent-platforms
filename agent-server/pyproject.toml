@@ -1,0 +1,19 @@
+# Settings only: nothing here is installed. common/ holds the server and the invoke DSL, adapters/<framework>/ its
+# invoker, ../agents/<id>/ an agent; tests/ the tests and what they use (a scripted model).
+
+[tool.pytest.ini_options]
+pythonpath = ["common", "adapters/strands", "adapters/openhands", "../agents/strands-shop", "../agents/openhands-shop",
+              "tests"]
+testpaths = ["tests"]
+addopts = ["-m", "not live and not s3"]  # the live tests only when asked (-m live); the S3 ones, beside an S3 (-m s3)
+markers = ["live: on a real model (AGENT_MODEL): network, a key, a few cents",
+           "s3: on an S3 (compose.yaml's objects-tests: docker compose run --rm strands-s3)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = [".venv-*"]  # each framework's virtual environment (ruff skips only .venv)
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "B", "UP", "RUF", "BLE", "ASYNC"]  # as the project's
+ignore = ["RUF005"]  # [*a, b] rather than a + [b]: a matter of taste

@@ -1,0 +1,8 @@
+# The OpenHands SDK (its models by LiteLLM), pinned as the project's image has them. Python 3.12+.
+-r ../../common/requirements.txt
+openhands-sdk==1.61.0
+litellm==1.105.7
+pydantic==2.14.3
+# WORKAROUND: the SDK imports authlib (openhands/sdk/llm/auth/openai.py) without declaring it; the project's
+# image has it through openhands-tools (browser-use). Pinned as there; to drop once the SDK declares it.
+authlib==1.9.5

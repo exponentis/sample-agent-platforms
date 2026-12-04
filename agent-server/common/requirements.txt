@@ -1,0 +1,12 @@
+# What every framework's tests need, pinned.
+pytest==8.4.2
+python-dotenv==1.1.1
+ruff==0.14.0
+starlette==1.10.0  # the server (src/server.py), served by uvicorn
+uvicorn==0.55.0
+httpx==0.29.0  # Starlette's test client
+jsonschema==4.26.0  # answers checked against spec/openapi.json
+PyJWT==2.15.1  # a call's token checked (src/tokens.py)
+cryptography==50.0.2  # its RSA and EC signatures
+PyYAML==6.0.4  # the platform's file (src/platforms.py)
+boto3==1.44.17  # the platform's S3: S3FileStore (src/openhands_s3.py), the provisioning and checks

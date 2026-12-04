@@ -1,8 +1,9 @@
 # deploy-ui
 
 A page on this machine for the deploy folders beside it (deploy-local, deploy-eks, deploy-agentcore, and any other
-`deploy-*` folder with a `bin/up.sh`). It runs only each folder's own scripts and knows nothing of what they deploy:
-a new folder with the same scripts shows up without a change here.
+`deploy-*` folder with a `bin/up.sh`), and those one level inside a folder beside it: an agent's on a platform,
+`deploy-agents/deploy-<agent>-<platform>`, of the same shape. It runs only each folder's own scripts and knows nothing
+of what they deploy: a new folder with the same scripts shows up without a change here.
 
 | A folder's script | On the page |
 |---|---|
@@ -23,7 +24,8 @@ python3 deploy-ui/server.py      # [--port 8791] [--folder PATH ...] [--logs PAT
 ```
 
 It prints its address with a token, once; the token is a secret. Opened, the address leaves the token in a cookie and
-the page opens. Without `--folder`, the folders are the `deploy-*` beside `deploy-ui` that have `bin/up.sh`.
+the page opens. Without `--folder`, the folders are the `deploy-*` that have `bin/up.sh`, beside `deploy-ui` or one
+level inside a folder beside it; their names are unique.
 
 Needs: Python 3.9 or later (its standard library alone), and what the folders' scripts need (Docker, Terraform,
 kubectl, the AWS CLI signed in: each folder's README). Docker for the page's build.
@@ -39,8 +41,9 @@ While a folder's run goes on, its status and what it would take away aren't aske
 same folder). Status can take a minute: a Terraform folder's script initializes each stack first.
 
 A script that asks for something typed (deploy-agentcore and deploy-eks with `IDENTITY=own` ask for the agents'
-client secret) can't ask here: it has no terminal, and fails saying so. Run it in a terminal, or start the server
-with `AGENTS_CLIENT_SECRET` in its environment.
+client secret; an agent's up its model's key, where none is kept) can't ask here: it has no terminal, and fails
+saying so. Run it in a terminal, or start the server with the value in its environment (`AGENTS_CLIENT_SECRET`,
+`ANTHROPIC_API_KEY`).
 
 ## Security
 

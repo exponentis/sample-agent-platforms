@@ -1,4 +1,5 @@
-"""deploy-ui: a page on this machine for the deploy-* folders beside it. It runs only their own scripts (bin/up.sh,
+"""deploy-ui: a page on this machine for the deploy-* folders beside it (and one level inside a folder beside it:
+an agent's, deploy-agents/deploy-<agent>-<platform>). It runs only their own scripts (bin/up.sh,
 bin/check.sh, bin/down.sh [--all], and, asked, bin/status.sh and bin/removes.sh [--all]) and knows nothing of what
 they deploy: a folder with those scripts is shown, whichever platform it makes.
 
@@ -383,11 +384,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="deploy-ui", description="A page for the deploy-* folders' scripts.")
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--folder", action="append", type=Path, default=None,
-                        help="a deploy folder (repeated for more); default: the deploy-* folders beside deploy-ui")
+                        help="a deploy folder (repeated for more); default: the deploy-* folders beside deploy-ui, and "
+                             "one level inside a folder beside it")
     parser.add_argument("--logs", type=Path, default=HERE / "logs", help="where each run's log is kept")
     given = parser.parse_args()
-    folders = given.folder or sorted(path for path in HERE.parent.glob("deploy-*")
+    # The deploy-* folders with bin/up.sh beside deploy-ui, and one level inside a folder beside it (an agent's on a
+    # platform: deploy-agents/deploy-<agent>-<platform>); by their shape alone. Names are the page's keys: unique.
+    found = [*HERE.parent.glob("deploy-*"), *HERE.parent.glob("*/deploy-*")]
+    folders = given.folder or sorted(path for path in found
                                      if path.resolve() != HERE and (path / "bin" / "up.sh").is_file())
+    names = [path.name for path in folders]
+    if len(names) != len(set(names)):
+        sys.exit(f"Two deploy folders of one name: {sorted({one for one in names if names.count(one) > 1})}")
     if not folders:
         sys.exit("No deploy folder: none beside deploy-ui with bin/up.sh, and none given with --folder.")
     console = Console(folders, logs=given.logs, port=given.port)

@@ -1,0 +1,8 @@
+# The context of an agent's image (agent-server/container/build.sh builds from here): the server and the agents'
+# folders alone, not the deploy folders.
+*
+!agent-server/common/
+!agent-server/adapters/
+!agents/
+**/__pycache__/
+**/.env
