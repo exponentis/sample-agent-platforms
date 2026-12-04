@@ -1,6 +1,6 @@
 # The foundation: what the platform stands on, made once and kept when the platform is taken down.
-# Three image repositories (stock, the sandbox, the agents); a VPC with two public subnets and a way out to the
-# internet; the agents' S3 bucket and its expiry rules; and the platform's Postgres: an Aurora PostgreSQL Serverless
+# Three image repositories (stock, the sandbox, the agents); a VPC with two public subnets (and two more for the
+# load balancer alone) and a way out to the internet; the agents' S3 bucket and its expiry rules; and the platform's Postgres: an Aurora PostgreSQL Serverless
 # v2 cluster in two private subnets with no route out, behind a security group the platform's cluster is let into.
 # Each agent's database and role are made when it's hosted.
 
@@ -118,6 +118,22 @@ resource "aws_security_group" "postgres" {
   vpc_id      = aws_vpc.this.id
 }
 
+# The load balancer's subnets, its alone: public, so it's reached from the internet; no node nor pod in them, so the
+# agents' network policy lets in their addresses and nothing else.
+resource "aws_subnet" "front" {
+  count                = 2
+  vpc_id               = aws_vpc.this.id
+  availability_zone_id = var.zone_ids[count.index]
+  cidr_block           = cidrsubnet(var.vpc_cidr, 8, count.index + 21)
+  tags                 = { Name = "${var.name}-front-${count.index + 1}" }
+}
+
+resource "aws_route_table_association" "front" {
+  count          = 2
+  subnet_id      = aws_subnet.front[count.index].id
+  route_table_id = aws_route_table.public.id
+}
+
 # The private subnets: the database's alone. Their route table has the VPC's local route and no other.
 resource "aws_subnet" "private" {
   count                = 2
@@ -231,6 +247,16 @@ output "vpc_id" {
 
 output "subnet_ids" {
   value = aws_subnet.public[*].id
+}
+
+output "front_subnet_ids" {
+  description = "The load balancer's subnets."
+  value       = aws_subnet.front[*].id
+}
+
+output "front_cidrs" {
+  description = "Their addresses: what the agents' network policy lets in."
+  value       = aws_subnet.front[*].cidr_block
 }
 
 output "postgres_group_id" {

@@ -14,7 +14,7 @@ into `platform.env`, the platform's side of [the contract](../CONTRACT.md), and 
 | `stock` | The stock MCP server (Streamable HTTP). An OAuth resource server of its own: every call needs a token of the issuer's for `stock` with the scope `stock/call` (401 otherwise); its metadata says where tokens are had | `http://stock:8001/mcp`, inside |
 | `postgres` | Postgres 17, for agents that keep something in it (a database and a role each, made by an agent's deploy) | `postgres:5432`, inside |
 | `objects` | S3, by SeaweedFS: one identity, the agents', allowed in the bucket `BUCKET` alone | `http://objects.localhost:OBJECTS_PORT`, inside and on the loopback |
-| `identity` | Keycloak, the realm `NAME`: the people's client (authorization code with PKCE), the agents' client (a secret; client credentials and RFC 8693 token exchange), `stock` (what stock's tokens are for), the tests' client (a person's password, for tests alone) and one test person, `pat`. The scope `stock/call` puts `stock` in a token's audience, optional to the agents' client | `http://identity.localhost:IDENTITY_PORT`, inside and on the loopback: one issuer |
+| `identity` | Keycloak, the realm `NAME`: the people's client (authorization code with PKCE), the agents' client (a secret; client credentials and RFC 8693 token exchange), `stock` (what stock's tokens are for), the tests' client (a person's password, for tests alone) and two test people, `pat` and `sam`. The scope `stock/call` puts `stock` in a token's audience, optional to the agents' client | `http://identity.localhost:IDENTITY_PORT`, inside and on the loopback: one issuer |
 | `sandbox` | The sandbox maker: for a session it makes (or starts again) a container of the sandbox image, a volume of its own at `/workspace`, an ssh server letting in the agents' key alone. The one service holding Docker's socket; only callers with its key are answered | `http://sandbox:8080`, on the sandboxes' network |
 
 Two networks: `NAME_default` (stock, postgres, objects, identity) and `NAME_sandbox` (the maker and the sessions'
@@ -47,7 +47,7 @@ images/sandbox-maker/     the maker: sandbox_maker.py (Python's standard library
 `up.sh` makes them once, in `KEYS_DIR` (default `~/.deploy-local/<name>`, outside this folder, readable by you
 alone), and reads them from there every time after:
 
-- `secrets.env`: Postgres's admin password, Keycloak's admin password, the agents' client secret, `pat`'s password,
+- `secrets.env`: Postgres's admin password, Keycloak's admin password, the agents' client secret, the test people's password,
   S3's key id and secret, the sandbox maker's key.
 - `sandbox_host`, `sandbox_agents` (and their `.pub`): the sandbox's ssh host key and the agents' key.
 - `realm.json` and `s3.json`: the realm and S3's identity, written from `secrets.env` at each up, mounted read-only
@@ -135,7 +135,7 @@ is given it when it's hosted. In detail, with the secrets' places:
 - Postgres at `postgres:5432` (its admin's password `POSTGRES_PASSWORD`, for making an agent's database and role).
 - A session's sandbox from `http://sandbox:8080` (`SANDBOX_MAKER_KEY`), reached by ssh as `agent` with
   `sandbox_agents`, trusting `sandbox_host.pub` under the sandboxes' names (`NAME-sandbox-s-*`).
-- A person to sign in as: `pat`, with `USER_PASSWORD`. The test person's alone: make your own people in Keycloak's
+- People to sign in as: `pat` and `sam`, each with `USER_PASSWORD`. The test people's alone: make your own people in Keycloak's
   console (`http://identity.localhost:IDENTITY_PORT`, admin `admin`, `IDENTITY_ADMIN_PASSWORD`).
 
 Traces: this platform has no collector. Point an agent's OpenTelemetry exporter at your own (Laminar, Jaeger, an
@@ -180,8 +180,8 @@ afresh with the same secrets.
 - The stock server and the maker run on images of their own (`images/stock`, `images/sandbox-maker`) instead of the
   whole agents' base image. Their code is the same files; the maker's is run as `sandbox_maker`.
 - The secrets, the realm and S3's identity are made by `up.sh` into `KEYS_DIR`, where the shop's own scripts made
-  them into `~/shop-keys`. The realm's clients are named after `NAME`; the test person's address is
-  `pat@example.test`.
+  them into `~/shop-keys`. The realm's clients are named after `NAME`; the test people's addresses are
+  `pat@example.test` and `sam@example.test`. A realm imported before sam was there gets sam from `up.sh`.
 - The ports, the bucket and the client's address are settings; S3 listens on `OBJECTS_PORT` inside too, so its
   address is one.
 - The sandboxes' network is made by `up.sh` and kept by `down.sh`.

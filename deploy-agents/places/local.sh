@@ -96,13 +96,14 @@ up() {
   echo "$AGENT is up on $PLATFORM ($(( $(date +%s) - start )) s): http://$HOST:$PORT"
 }
 
-# A person's token: the platform's scripted person (pat), by its tests' client, as deploy-local's own check has one.
+# A person's token: a scripted person of the platform's ($1: pat by default, or sam), by its tests' client, as
+# deploy-local's own check has one.
 person() {
   ( # shellcheck source=/dev/null
     . "$PLATFORM_FOLDER/bin/lib.sh"
     secrets
     printf 'data = "password=%s"\n' "$USER_PASSWORD" \
-      | curl -fsS -K - -d grant_type=password -d "client_id=$NAME-tests" -d username=pat \
+      | curl -fsS -K - -d grant_type=password -d "client_id=$NAME-tests" -d "username=${1:-pat}" \
           "$ISSUER/protocol/openid-connect/token" \
       | grep -o '"access_token" *: *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' )
 }
@@ -120,7 +121,6 @@ check() {
   said="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sS -K - -X POST \
     -H 'Content-Type: application/json' -d '{"message": "How many of S-1 are in stock? Say the number."}' \
     "$address/")"
-  unset token
   session="$(python3 -I -c '
 import json, re, sys
 said = json.loads(sys.argv[1])
@@ -128,6 +128,8 @@ if said.get("status") != "answered" or not re.search(r"\b(4|four)\b", said.get("
     sys.exit(f"not answered with the stock tool'"'"'s 4: {said}")
 print(said["session_id"])' "$said")" || exit 1
   echo "pat asked, answered with the stock tool's 4 (session $session, model $MODEL)"
+  { printf '%s\n' "$token"; person sam; echo; } | python3 -I "$DEPLOY_AGENTS/agent_check.py" "$address/" || exit 1
+  unset token
 
   # Its session kept in its part of the sessions store; its keys refused elsewhere in the bucket, its listing too.
   docker run --rm --network "$(setting PLATFORM__NETWORK)" --env-file "$HERE/agent.env" --env-file "$SECRETS" \

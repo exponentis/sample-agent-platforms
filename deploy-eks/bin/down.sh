@@ -6,7 +6,8 @@
 #   bin/down.sh --all    the identity provider and the foundation too: the images, the user pool, the bucket and
 #                        all in it, and Postgres with every agent's database (no snapshot kept)
 #
-# Refused while anything but the platform runs in the cluster's default namespace: take the agents down first.
+# Refused while anything but the platform runs in the cluster's default namespace, or anything runs in the agents'
+# namespace: take the agents down first.
 # shellcheck source=bin/lib.sh
 . "$(dirname "$0")/lib.sh"
 need aws terraform kubectl
@@ -23,6 +24,9 @@ if kubeconfig; then
   others="$(kubectl get deployments --namespace default --output \
     jsonpath='{range .items[*]}{.metadata.name}{"|"}{.metadata.labels.app\.kubernetes\.io/part-of}{"\n"}{end}' \
     | awk -F'|' -v mine="$PREFIX" '$2 != mine {print $1}')"
+  others="$others$(kubectl get deployments --namespace agents --ignore-not-found --output \
+    jsonpath='{range .items[*]}{"\n"}agents/{.metadata.name}{end}')"
+  others="$(printf '%s\n' "$others" | sed '/^$/d')"
   if [ -n "$others" ]; then
     echo "Refused: these aren't the platform's; take them down first:" >&2
     echo "$others" >&2
@@ -32,6 +36,7 @@ if kubeconfig; then
     --selector "app.kubernetes.io/part-of=$PREFIX" --ignore-not-found --wait
   # The sessions' sandboxes and their claims (their EBS volumes) go with their namespace.
   kubectl delete namespace "$PREFIX-sandbox" --ignore-not-found --wait
+  kubectl delete namespace agents --ignore-not-found --wait
   kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
     --selector "app.kubernetes.io/part-of=$PREFIX" --ignore-not-found
 fi

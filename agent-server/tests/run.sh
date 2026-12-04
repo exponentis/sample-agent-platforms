@@ -17,5 +17,5 @@ case "${1:-}" in
   "") ;;
   *) command=("$@") ;;
 esac
-exec docker run --rm "${network[@]}" --volume "$ROOT:/work" --workdir /work/agent-server \
+exec docker run --rm ${network[@]+"${network[@]}"} --volume "$ROOT:/work" --workdir /work/agent-server \
   ${AGENT_MODEL:+--env AGENT_MODEL} --user "$(id -u):$(id -g)" --env HOME=/tmp "$image" "${command[@]}"

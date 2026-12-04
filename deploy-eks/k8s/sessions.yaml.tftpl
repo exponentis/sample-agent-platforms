@@ -77,6 +77,9 @@ spec:
   - from:
     - namespaceSelector:
         matchLabels:
+          kubernetes.io/metadata.name: ${agents}
+    - namespaceSelector:
+        matchLabels:
           kubernetes.io/metadata.name: default
     ports:
     - port: 22

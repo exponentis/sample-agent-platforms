@@ -11,9 +11,9 @@ them is written into `platform.env`, the platform's side of [the contract](../CO
 
 | Stack | What | Kept by `down.sh` |
 |---|---|---|
-| `foundation/` | ECR repositories `<name>-stock` and `<name>-sandbox`; a VPC with two public subnets, an internet gateway and a route; the S3 bucket `<name>-agents-<account>` (nothing public); Postgres: the Aurora PostgreSQL Serverless v2 cluster `<name>-postgres` (17, 0 to 2 ACU, paused after 5 minutes unused, its admin's password in Secrets Manager, the Data API on) in two private subnets with no route out, behind the security group `<name>-postgres` (no rules: the platform adds 5432 from its cluster) | yes |
-| `identity/` | Cognito: a user pool (Essentials), a domain with managed login, the scope `stock/call`, the agents' client (client credentials, token exchange) and the people's client (authorization code); an addition for the checks: a test person, `pat`, and the tests' client signing pat in by AWS's admin call alone (`ADMIN_USER_PASSWORD_AUTH`, no password to a public endpoint), pat's password made here and kept in the stack's state. Optional: `IDENTITY=own` takes your OpenID Connect provider, with no test person | yes |
-| `platform/` | The EKS cluster `<name>-eks` in Auto Mode; IAM roles for the cluster, the nodes and three Pod Identity associations; the metrics-server and EFS CSI driver add-ons; an EFS file system; an application load balancer for callers; 5432 into the Postgres group from the cluster; the bucket read and written by the default service account's role. It also renders the manifests into `out/k8s/` | no |
+| `foundation/` | ECR repositories `<name>-stock` and `<name>-sandbox`; a VPC with two public subnets, two more for the load balancer alone, an internet gateway and a route; the S3 bucket `<name>-agents-<account>` (nothing public); Postgres: the Aurora PostgreSQL Serverless v2 cluster `<name>-postgres` (17, 0 to 2 ACU, paused after 5 minutes unused, its admin's password in Secrets Manager, the Data API on) in two private subnets with no route out, behind the security group `<name>-postgres` (no rules: the platform adds 5432 from its cluster) | yes |
+| `identity/` | Cognito: a user pool (Essentials), a domain with managed login, the scope `stock/call`, the agents' client (client credentials, token exchange) and the people's client (authorization code); an addition for the checks: two test people, `pat` and `sam`, and the tests' client signing them in by AWS's admin call alone (`ADMIN_USER_PASSWORD_AUTH`, no password to a public endpoint), their passwords made here and kept in the stack's state. Optional: `IDENTITY=own` takes your OpenID Connect provider, with no test person | yes |
+| `platform/` | The EKS cluster `<name>-eks` in Auto Mode; IAM roles for the cluster, the nodes and three Pod Identity associations; the metrics-server and EFS CSI driver add-ons; an EFS file system; an application load balancer for callers, in its own subnets; 5432 into the Postgres group from the cluster; the bucket read and written by the default service account's role. It also renders the manifests into `out/k8s/` | no |
 | in the cluster | Storage classes (EBS default, EFS shared); network policies enforced; KEDA 2.21.0; agent-sandbox 1.0.11; the sandbox's namespace, template, network policy, role and admission policy; the services `stock` (MCP server, port 8001) and `traces` (OpenTelemetry collector to X-Ray, port 4317) | no |
 
 ## What's in the folder
@@ -76,7 +76,8 @@ bin/up.sh
 5. **Platform**: `terraform apply` in `platform/`, its variables taken from the foundation's and identity's outputs.
    Some 15 minutes the first time. It writes the manifests into `out/k8s/`.
 6. **kubectl**: `aws eks update-kubeconfig` into `out/kubeconfig`.
-7. **Storage and network policies**: `out/k8s/storage.yaml` and `out/k8s/network-policy.yaml` applied.
+7. **Storage, network policies and the agents' namespace**: `out/k8s/storage.yaml`, `out/k8s/network-policy.yaml`
+   and `out/k8s/agents.yaml` applied.
 8. **KEDA and agent-sandbox**: `k8s/vendor/` checked against `SHA256SUMS`, applied, and waited on.
 9. **Sandbox and services**: `out/k8s/sessions.yaml` applied; the Secret `<name>-eks-env` made from the keys (piped
    to kubectl, never written to a file); `out/k8s/services.yaml` applied; `stock` and `traces` waited on.
@@ -109,8 +110,9 @@ To use kubectl afterwards: `export KUBECONFIG=$PWD/out/kubeconfig`.
 `platform.env` says it in the contract's names, as an agent's deploy reads it ([what each place
 offers](../CONTRACT.md#what-each-place-offers)). In detail, `terraform -chdir=platform output` gives what an agent's
 deployment needs: the cluster's name and security group, the listener its rule goes on, the EFS file system, and the
-services' addresses inside the cluster (`STOCK_MCP_URL=http://stock:8001/mcp`,
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://traces:4317`). With Cognito, the agents' client: `terraform -chdir=identity output
+services' addresses inside the cluster (`STOCK_MCP_URL=http://stock.default.svc:8001/mcp`,
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://traces.default.svc:4317`), and `agents_namespace`, where agents
+run. With Cognito, the agents' client: `terraform -chdir=identity output
 agents_client_id`, and its secret with `-raw agents_client_secret`. An agent reaches its sandbox by ssh with the agents'
 key (`KEYS_DIR/sandbox_agents`), trusting the host key (`KEYS_DIR/sandbox_host.pub`) under
 `*.<name>-eks-sandbox.svc.cluster.local`.
@@ -122,8 +124,12 @@ tagged `expires=<days>` after those days; by default 1 and 30, `TF_VAR_expires_d
 Anthropic's, those deploy.env allows (`MODELS_ALLOWED`, `MODEL_DEFAULT`); each agent's key is given it when it's
 hosted.
 
-- The bucket: a pod running as the default namespace's default service account reads and writes it by its role,
-  with no key (`s3://<bucket>/<your prefix>`). One role, every agent's: keep each agent under a prefix of its own.
+- The agents' namespace, `agents`: Pod Security's restricted level, and a network policy letting in the load
+  balancer alone, on 8080 (the load balancer has subnets of its own, with no node or pod in them). An agent hosted
+  by [deploy-agents](../deploy-agents/README.md) runs there, as a ServiceAccount of its own with a role of its own
+  (Pod Identity): its part of the bucket alone. Its rule on the listener and its target group are its own too.
+- The bucket: a pod running as the default namespace's default service account (the platform's own: stock, the
+  collector, the checks) reads and writes it by its role, with no key (`s3://<bucket>/<your prefix>`).
 - Postgres: one cluster for every agent, each a database and a role of its own, which the agent's deploy makes, as
   with deploy-local's Postgres. From outside the VPC that's done by the Data API as the admin, whose password is in
   `database_secret` and never leaves Secrets Manager:
@@ -157,12 +163,13 @@ bin/down.sh          # the platform; the foundation, identity provider and image
 bin/down.sh --all    # everything
 ```
 
-`down.sh` refuses while anything but the platform runs in the cluster's default namespace: take the agents down
-first. It deletes what runs in the cluster (the sandboxes and their volumes with their namespace), then destroys the
-platform's stack. With `--all`, the identity provider (its users with it) and the foundation: the images with their
-repositories, the bucket with everything in it, and Postgres with every agent's database, no snapshot kept. EKS releases its network interfaces some minutes after the cluster is gone; if the foundation's
-destroy fails on a subnet still in use, run `bin/down.sh --all` again. The keys in `KEYS_DIR` are left for you to
-delete.
+`down.sh` refuses while anything but the platform runs in the cluster's default namespace, or anything in the agents'
+namespace: take the agents down first. It deletes what runs in the cluster (the sandboxes and their volumes with their
+namespace), then destroys the platform's stack. With `--all`, the identity provider (its users with it) and the
+foundation: the images with their repositories, the bucket with everything in it, and Postgres with every agent's
+database, no snapshot kept. EKS releases its network interfaces some minutes after the cluster is gone; if the
+foundation's destroy fails on a subnet still in use, run `bin/down.sh --all` again. The keys in `KEYS_DIR` are left for
+you to delete.
 
 ## Costs
 
@@ -198,25 +205,32 @@ pod; a sandbox made, reached and removed. Then `up.sh` again with `platform.env`
 nothing): the settings written and checked, and `bin/platform_check_test.sh`'s cases each refused. Then
 `down.sh --all`.
 
+Run from deploy-ui on 2026-12-04, with agents: up from an empty start, every step passing (its summary's last lines
+broken by an edit of `up.sh` while it ran, so up run again, Terraform changing nothing). Then the agents' namespace,
+the load balancer's own subnets and the second test person, sam, added: up again (some 7 minutes, pat kept, sam
+made) and the platform's check passing. Both shop agents hosted on it from deploy-agents and checked there
+(deploy-agents' README).
+
 ## Known gaps
 
 **The way in is HTTP on the load balancer's address.** The contract's `path` way in is HTTPS on the platform's
 domain, with its certificate; this one has no domain yet, so `platform.env`'s `INGRESS__HOST` is the load balancer's
 own name, over HTTP.
 
-**Agents run in the default namespace, on public subnets.** The contract has them in an `agents` namespace, in
-private subnets, its network policy letting in the load balancer alone.
+**Agents run on public subnets.** The contract has them in private subnets, which would need a NAT gateway. The
+`agents` namespace and its network policy are there; the sandboxes let ssh in from it, and from the default
+namespace (the platform's check).
 
 **No agent's database or role is made here.** The platform makes the cluster; an agent's deploy makes its own
 database and role in it.
 
-**One role for every agent's objects.** The default service account's role reads and writes the whole bucket, so an
-agent running as it reads another's objects, and so do stock and the traces collector. A role and a prefix an agent
-would keep them apart.
+**The platform's pods have the whole bucket.** The default service account's role (stock, the traces collector,
+the checks) reads and writes all of it. An agent hosted by deploy-agents has a role of its own, its part alone.
 
-**A test person in the user pool** (with Cognito): `pat`, signing in by the tests' client, which is in
-`IDENTITY__AUDIENCE` beside the people's. Only an AWS caller allowed `cognito-idp:AdminInitiateAuth` on the pool signs
-pat in; `bin/down.sh --all` removes both with the pool.
+**Test people in the user pool** (with Cognito): `pat` and `sam`, signing in by the tests' client, which is in
+`IDENTITY__AUDIENCE` beside the people's. An agent's check calls it as pat, then as sam naming pat's session. Only an
+AWS caller allowed `cognito-idp:AdminInitiateAuth` on the pool signs them in; `bin/down.sh --all` removes them with
+the pool.
 
 **One Postgres instance, in one zone.** No reader; a day of backups; `down.sh --all` keeps no snapshot.
 

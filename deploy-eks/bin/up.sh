@@ -62,8 +62,8 @@ step "6/12 kubectl's configuration, out/kubeconfig"
 kubeconfig || { echo "No cluster $PREFIX" >&2; exit 1; }
 kubectl get namespace default >/dev/null
 
-step "7/12 Storage classes, and network policies enforced"
-kubectl apply -f "$OUT/k8s/storage.yaml" -f "$OUT/k8s/network-policy.yaml"
+step "7/12 Storage classes, network policies enforced, the agents' namespace"
+kubectl apply -f "$OUT/k8s/storage.yaml" -f "$OUT/k8s/network-policy.yaml" -f "$OUT/k8s/agents.yaml"
 
 step "8/12 KEDA and agent-sandbox, from k8s/vendor (checked against SHA256SUMS)"
 (
@@ -152,7 +152,7 @@ way_in="$(tf platform output -raw way_in)"
   echo "OBJECTS__EXPIRES=$(tf foundation output -json expires_days | tr -d '[] \n')"
   echo "STORES__SESSIONS__S3=s3://$(tf foundation output -raw bucket)"
   echo "STORES__WORKSPACES__S3=s3://$(tf foundation output -raw bucket)"
-  echo "TELEMETRY__ENDPOINT=http://traces:4317"
+  echo "TELEMETRY__ENDPOINT=http://traces.default.svc:4317"
   echo
   echo "MODELS__ANTHROPIC__PROVIDER=anthropic"
   echo "MODELS__ANTHROPIC__CREDENTIALS=keys"
@@ -165,7 +165,7 @@ way_in="$(tf platform output -raw way_in)"
   echo
   echo "# Additions, beyond the contract (../CONTRACT.md, Additions): no need of an agent's is matched to them yet; an"
   echo "# agent using one is given their secrets by its own deploy, by these names."
-  echo "TOOLS__STOCK__URL=http://stock:8001/mcp"
+  echo "TOOLS__STOCK__URL=http://stock.default.svc:8001/mcp"
   echo "TOOLS__STOCK__SCOPE=stock/call"
   [ -z "$agents_client" ] || echo "TOOLS__STOCK__CLIENT=$agents_client"
   echo "TOOLS__STOCK__CREDENTIALS=env:AGENTS_SECRET"

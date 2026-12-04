@@ -74,6 +74,8 @@ platform_vars() {
   [ "$IDENTITY" = own ] || tf identity init -input=false >/dev/null
   TF_VAR_subnet_ids="$(tf foundation output -json subnet_ids)"
   TF_VAR_postgres_group_id="$(tf foundation output -raw postgres_group_id)"
+  TF_VAR_front_subnet_ids="$(tf foundation output -json front_subnet_ids)"
+  TF_VAR_front_cidrs="$(tf foundation output -json front_cidrs)"
   # A foundation made before it had a bucket has no such output: a down still goes through, the next up makes it.
   TF_VAR_bucket="$(tf foundation output -raw bucket 2>/dev/null || echo none)"
   TF_VAR_stock_image="$(tf foundation output -raw stock_repository):$STOCK_TAG"
@@ -85,7 +87,7 @@ platform_vars() {
   else
     TF_VAR_issuer="$ISSUER" TF_VAR_jwks="$JWKS" TF_VAR_audience="$AUDIENCE"
   fi
-  export TF_VAR_subnet_ids TF_VAR_postgres_group_id TF_VAR_bucket TF_VAR_stock_image TF_VAR_sandbox_image
+  export TF_VAR_subnet_ids TF_VAR_front_subnet_ids TF_VAR_front_cidrs TF_VAR_postgres_group_id TF_VAR_bucket TF_VAR_stock_image TF_VAR_sandbox_image
   export TF_VAR_issuer TF_VAR_jwks TF_VAR_audience
 }
 
@@ -120,21 +122,23 @@ registry_and_expiry() {
   echo "OBJECTS__EXPIRES: $bucket removes what's tagged expires=<days> after those days, for $expires"
 }
 
-# The test person pat's access token, by the tests' client: Cognito's admin sign-in, as this machine's AWS caller, the
-# password from identity's state, on no command line and never printed. The request goes to the AWS CLI in a file of
-# its own (this CLI takes no --cli-input-json from a pipe), in a directory yours alone, removed on leaving, a failure
-# too. With IDENTITY=own: none, nothing printed.
+# A test person's access token (its name, $1; pat by default), by the tests' client: Cognito's admin sign-in, as this
+# machine's AWS caller, the password from identity's state, on no command line and never printed. The request goes to
+# the AWS CLI in a file of its own (this CLI takes no --cli-input-json from a pipe), in a directory yours alone, removed
+# on leaving, a failure too. With IDENTITY=own: none, nothing printed.
 person_token() (
   [ "$IDENTITY" = cognito ] || exit 0
+  name="${1:-pat}"
   tf identity init -input=false >/dev/null
   pool="$(tf identity output -raw user_pool_id)"
   client="$(tf identity output -raw tests_client_id)"
   dir="$(mktemp -d)"
   trap 'rm -rf "${dir:?}"' EXIT
-  tf identity output -raw tests_password | python3 -I -c '
+  tf identity output -json tests_passwords | python3 -I -c '
 import json, sys
+password = json.load(sys.stdin)[sys.argv[3]]
 print(json.dumps({"UserPoolId": sys.argv[1], "ClientId": sys.argv[2], "AuthFlow": "ADMIN_USER_PASSWORD_AUTH",
-                  "AuthParameters": {"USERNAME": "pat", "PASSWORD": sys.stdin.read()}}))' "$pool" "$client" \
+                  "AuthParameters": {"USERNAME": sys.argv[3], "PASSWORD": password}}))' "$pool" "$client" "$name" \
     > "$dir/sign-in.json"
   aws cognito-idp admin-initiate-auth --cli-input-json "file://$dir/sign-in.json" \
     --query AuthenticationResult.AccessToken --output text

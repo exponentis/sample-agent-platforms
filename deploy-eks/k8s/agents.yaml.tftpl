@@ -1,0 +1,31 @@
+# The agents' namespace: each agent's pods (its deploy makes them: deploy-agents/places/eks.sh), held to Pod Security's
+# restricted level, and let in on their port from the load balancer's subnets alone: no other pod reaches them (the
+# platform's, a sandbox, another agent's). What they reach is let be: the platform's services, the model's API, AWS.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${agents}
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents
+  namespace: ${agents}
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+%{ for cidr in front_cidrs ~}
+    - ipBlock:
+        cidr: ${cidr}
+%{ endfor ~}
+    ports:
+    - port: ${port}

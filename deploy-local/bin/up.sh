@@ -27,7 +27,7 @@ if ! made; then
     echo "SANDBOX_MAKER_KEY=$(openssl rand -hex 32)"
   } > "$SECRETS.new"
   mv "$SECRETS.new" "$SECRETS"
-  echo "Made: the databases', the identity provider's admin's, the agents' client's, pat's, S3's, the maker's"
+  echo "Made: the databases', the identity provider's admin's, the agents' client's, the test people's, S3's, the maker's"
 fi
 [ -f "$KEYS_DIR/sandbox_host" ] || ssh-keygen -q -t ed25519 -N '' -C sandbox -f "$KEYS_DIR/sandbox_host"
 [ -f "$KEYS_DIR/sandbox_agents" ] || ssh-keygen -q -t ed25519 -N '' -C agents -f "$KEYS_DIR/sandbox_agents"
@@ -53,7 +53,7 @@ echo "there"
 step "4/8 The services, each waited on till it's healthy"
 compose up --detach --wait
 
-step "5/8 The identity provider's scope, stock/call, for the agents' client"
+step "5/8 The identity provider's scope, stock/call, for the agents' client; the test people"
 # An import that names a scope drops Keycloak's built-in ones, so it's made after, by Keycloak's admin CLI in its
 # container; the admin's password handed by name (KC_CLI_PASSWORD), on no command line.
 kcadm() { KC_CLI_PASSWORD="$IDENTITY_ADMIN_PASSWORD" compose exec -T -e KC_CLI_PASSWORD identity /opt/keycloak/bin/kcadm.sh "$@"; }
@@ -72,6 +72,21 @@ else
 fi
 agents="$(kcadm get clients -r "$NAME" -q "clientId=$NAME-agents" --fields id --format csv --noquotes)"
 kcadm update "clients/$agents/optional-client-scopes/$scope" -r "$NAME" >/dev/null
+# The test people, pat and sam (the tests' password, both): in the realm's import; one missing from a realm imported
+# before it was there is made here, its password on kcadm's stdin, on no command line.
+for person in pat sam; do
+  if [ -n "$(kcadm get users -r "$NAME" -q "username=$person" -q exact=true --fields id --format csv --noquotes)" ]; then
+    echo "$person: there"
+  else
+    printf '%s' "$USER_PASSWORD" | python3 -I -c 'import json, sys
+name = sys.argv[1]
+print(json.dumps({"username": name, "enabled": True, "emailVerified": True, "email": f"{name}@example.test",
+                  "firstName": name.capitalize(), "lastName": "Tester",
+                  "credentials": [{"type": "password", "value": sys.stdin.read(), "temporary": False}]}))' "$person" \
+      | kcadm create users -r "$NAME" -f - >/dev/null
+    echo "$person: made"
+  fi
+done
 
 step "6/8 S3's bucket, $BUCKET"
 if grep -q "^  ${BUCKET}[[:space:]]" <<<"$(compose exec -T objects weed shell <<<"s3.bucket.list")"; then

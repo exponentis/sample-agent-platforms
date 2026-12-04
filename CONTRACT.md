@@ -160,7 +160,7 @@ Additions to its design, for what v2's platforms gave agents:
 | `STORES__SESSIONS__S3`, `STORES__WORKSPACES__S3` | `s3://<BUCKET>`, both | `s3://<NAME>-agents-<account>`, both | the same |
 | `STORES__SESSIONS__POSTGRESQL` | — | — | — |
 | `DATABASE__*` | `postgresql://postgres:5432`, `keys` | Aurora's endpoint, TLS, `keys` | the same, reached from a runtime in the VPC |
-| `TELEMETRY__ENDPOINT` | — | `http://traces:4317`, the collector, to X-Ray | `runtime`, where the account's Transaction Search is on; else — |
+| `TELEMETRY__ENDPOINT` | — | `http://traces.default.svc:4317`, the collector, to X-Ray | `runtime`, where the account's Transaction Search is on; else — |
 | Additions | stock, sandboxes | stock, sandboxes | stock, the gateway and token vault |
 
 **Not here, each said:**
@@ -173,12 +173,13 @@ Additions to its design, for what v2's platforms gave agents:
   its own (the maker; agent-sandbox; AgentCore's Code Interpreter, granted when an agent is hosted).
 - **A sessions database** (`STORES__SESSIONS__POSTGRESQL`): not offered; the frameworks here keep sessions in S3.
 - **Agents kept apart**, as the rules above say: each agent on a network of its own locally (today agents join the
-  platform's networks); an `agents` namespace and private subnets on EKS (today the default namespace, public
-  subnets); HTTPS on EKS, which needs a domain.
+  platform's networks); private subnets on EKS (today public: the `agents` namespace's network policy lets in the
+  load balancer alone, which has subnets of its own); HTTPS on EKS, which needs a domain.
 
 **Made when an agent is hosted** ([deploy-agents](deploy-agents/README.md), `platform.host(agent)`: an agent's
 deploy folder per platform), each from what the agent needs. Made today: its model key's secret (a secrets file
-locally), its identity or role with its grant to its part of the bucket, its way in (a published port; a runtime).
+locally), its identity or role with its grant to its part of the bucket, its way in (a published port; a runtime;
+on EKS, a rule at `/<agent id>` on the load balancer and its pods in the `agents` namespace).
 Not yet: its database and user, its workspaces, its AgentCore Memory, its Code Interpreter grant.
 
 **Store kinds in code alone**: `agent-server/common/platforms.py` also reads `STORES__<NAME>__FILE` (`file://<folder>`,

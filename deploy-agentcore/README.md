@@ -13,7 +13,7 @@ each up.
 | Stack | What | Kept by `down.sh` |
 |---|---|---|
 | `foundation/` | The ECR repository `<name>-stock`; the S3 bucket `<name>-agents-<account>` (nothing public); Postgres and its network: a VPC with one public and two private subnets, S3's gateway endpoint, the Aurora PostgreSQL Serverless v2 cluster `<name>-postgres` (17, 0 to 2 ACU, paused after 5 minutes unused, its admin's password in Secrets Manager, the Data API on) behind the security group `<name>-postgres`, and the group `<name>-agentcore` for the agents' runtimes that reach it. stock stays in AgentCore's own network (public mode) | yes |
-| `identity/` | Cognito: a user pool (Essentials), a domain with managed login, the scope `stock/call`, the agents' client (client credentials, token exchange) and the people's client (authorization code); an addition for the checks: a test person, `pat`, and the tests' client signing pat in by AWS's admin call alone (`ADMIN_USER_PASSWORD_AUTH`, no password to a public endpoint), pat's password made here and kept in the stack's state. Optional: `IDENTITY=own` takes your OpenID Connect provider, with no test person | yes |
+| `identity/` | Cognito: a user pool (Essentials), a domain with managed login, the scope `stock/call`, the agents' client (client credentials, token exchange) and the people's client (authorization code); an addition for the checks: two test people, `pat` and `sam`, and the tests' client signing them in by AWS's admin call alone (`ADMIN_USER_PASSWORD_AUTH`, no password to a public endpoint), their passwords made here and kept in the stack's state. Optional: `IDENTITY=own` takes your OpenID Connect provider, with no test person | yes |
 | `platform/` | `stock`, the stock MCP server as an AgentCore Runtime (MCP protocol, arm64); an AgentCore Gateway in front of it for people's calls, with a policy engine (Cedar, enforced) and two example policies; a credential provider in AgentCore Identity's token vault, holding the agents' client, which exchanges a person's token for stock's (RFC 8693); the runtime's and the gateway's IAM roles; a NAT gateway and the private subnets' route to it, the way out of a runtime in the VPC | no |
 
 Who calls what:
@@ -226,9 +226,10 @@ and endpoint, made by the AWS CLI, ran in the project this came from (2026-11-25
 - **The gateway's path isn't checked.** `bin/check.sh` calls stock as an agent does; a person's call through the
   gateway (its policies, the vault's exchange) needs a person's token of the people's client, the gateway's one
   allowed client. pat's tokens are the tests' client's, allowed by the agents (`IDENTITY__AUDIENCE`) alone.
-- **A test person in the user pool** (with Cognito): `pat`, signing in by the tests' client, which is in
-  `IDENTITY__AUDIENCE` beside the people's. An agent's check calls it as pat. Only an AWS caller allowed
-  `cognito-idp:AdminInitiateAuth` on the pool signs pat in; `bin/down.sh --all` removes both with the pool.
+- **Test people in the user pool** (with Cognito): `pat` and `sam`, signing in by the tests' client, which is in
+  `IDENTITY__AUDIENCE` beside the people's. An agent's check calls it as pat, then as sam naming pat's session. Only
+  an AWS caller allowed `cognito-idp:AdminInitiateAuth` on the pool signs them in; `bin/down.sh --all` removes them
+  with the pool.
 
 ## Differences from the generated deployment
 

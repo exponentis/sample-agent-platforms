@@ -96,10 +96,10 @@ resource "aws_cognito_user_pool_client" "people" {
   explicit_auth_flows                  = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
 }
 
-# The tests' client and its person, pat: an addition, for the scripts' checks (an agent's check.sh calls it as pat). It
-# signs in by AWS's admin call alone (ALLOW_ADMIN_USER_PASSWORD_AUTH: an IAM caller allowed
+# The tests' client and its people, pat and sam: an addition, for the scripts' checks (an agent's check.sh calls it as
+# pat; as sam, it's refused pat's session). They sign in by AWS's admin call alone (ALLOW_ADMIN_USER_PASSWORD_AUTH: an IAM caller allowed
 # cognito-idp:AdminInitiateAuth on this pool), never by a password sent to Cognito's public endpoints, nor by its
-# managed login: no OAuth flow. pat's password is made here, kept in this stack's state (yours alone, as the agents'
+# managed login: no OAuth flow. Their passwords are made here, kept in this stack's state (yours alone, as the agents'
 # client secret is), and never printed.
 resource "aws_cognito_user_pool_client" "tests" {
   name                = "${var.name}-tests"
@@ -107,7 +107,12 @@ resource "aws_cognito_user_pool_client" "tests" {
   explicit_auth_flows = ["ALLOW_ADMIN_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
 }
 
-resource "random_password" "pat" {
+locals {
+  tests_people = ["pat", "sam"]
+}
+
+resource "random_password" "person" {
+  for_each         = toset(local.tests_people)
   length           = 32
   min_upper        = 1
   min_lower        = 1
@@ -116,11 +121,23 @@ resource "random_password" "pat" {
   override_special = "!#%*-_=+"
 }
 
-resource "aws_cognito_user" "pat" {
+resource "aws_cognito_user" "person" {
+  for_each       = toset(local.tests_people)
   user_pool_id   = aws_cognito_user_pool.this.id
-  username       = "pat"
-  password       = random_password.pat.result
+  username       = each.key
+  password       = random_password.person[each.key].result
   message_action = "SUPPRESS"
+}
+
+# pat, made before sam: kept as it is.
+moved {
+  from = random_password.pat
+  to   = random_password.person["pat"]
+}
+
+moved {
+  from = aws_cognito_user.pat
+  to   = aws_cognito_user.person["pat"]
 }
 
 resource "aws_cognito_managed_login_branding" "client" {
@@ -171,12 +188,12 @@ output "people_client_id" {
 }
 
 output "tests_client_id" {
-  description = "The tests' client: pat's tokens are for it."
+  description = "The tests' client: pat's and sam's tokens are for it."
   value       = aws_cognito_user_pool_client.tests.id
 }
 
-output "tests_password" {
-  description = "pat's password, for the scripts' checks (bin/lib.sh's person_token)."
-  value       = random_password.pat.result
+output "tests_passwords" {
+  description = "The test people's passwords, by name, for the scripts' checks (bin/lib.sh's person_token)."
+  value       = { for name in local.tests_people : name => random_password.person[name].result }
   sensitive   = true
 }

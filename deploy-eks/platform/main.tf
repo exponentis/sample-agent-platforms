@@ -5,7 +5,9 @@
 # agent. Add-ons: metrics-server (what autoscalers measure CPU by) and the EFS CSI driver (claims shared by many
 # pods). An EFS file system with a mount target in each subnet. Pod Identity roles: the EFS driver's, KEDA's (reads
 # CloudWatch metrics) and the default service account's (sends traces to X-Ray; reads and writes the foundation's
-# bucket). A load balancer for callers, whose listener answers 404 until an agent adds its rule. 5432 into the
+# bucket). A load balancer for callers, in subnets of its own, whose listener answers 404 until an agent adds its
+# rule. The agents' namespace: Pod Security's restricted level, and a network policy letting in the load balancer
+# alone. 5432 into the
 # foundation's Postgres group from the cluster.
 # Whoever runs the apply is the cluster's admin.
 
@@ -40,6 +42,16 @@ variable "region" {
 
 variable "subnet_ids" {
   description = "The foundation's two public subnets."
+  type        = list(string)
+}
+
+variable "front_subnet_ids" {
+  description = "The foundation's subnets for the load balancer alone."
+  type        = list(string)
+}
+
+variable "front_cidrs" {
+  description = "Their addresses."
   type        = list(string)
 }
 
@@ -296,7 +308,7 @@ resource "aws_lb" "this" {
   internal           = false
   load_balancer_type = "application"
   security_groups    = [aws_security_group.front.id]
-  subnets            = var.subnet_ids
+  subnets            = var.front_subnet_ids # its own: the agents' network policy lets in these alone
   idle_timeout       = 300
 }
 
@@ -317,10 +329,12 @@ resource "aws_lb_listener" "http" {
 # The Kubernetes manifests, rendered for this cluster
 
 locals {
+  agents = "agents" # the agents' namespace
   manifests = {
     "storage.yaml"        = templatefile("${path.module}/../k8s/storage.yaml.tftpl", { file_system = aws_efs_file_system.shared.id })
     "network-policy.yaml" = file("${path.module}/../k8s/network-policy.yaml")
-    "sessions.yaml"       = templatefile("${path.module}/../k8s/sessions.yaml.tftpl", { prefix = local.prefix, sandbox_image = var.sandbox_image })
+    "sessions.yaml"       = templatefile("${path.module}/../k8s/sessions.yaml.tftpl", { prefix = local.prefix, sandbox_image = var.sandbox_image, agents = local.agents })
+    "agents.yaml"         = templatefile("${path.module}/../k8s/agents.yaml.tftpl", { prefix = local.prefix, agents = local.agents, port = 8080, front_cidrs = var.front_cidrs })
     "services.yaml" = templatefile("${path.module}/../k8s/services.yaml.tftpl", {
       prefix = local.prefix, region = var.region, stock_image = var.stock_image, collector_image = var.collector_image,
       issuer = trimsuffix(var.issuer, "/"), jwks = var.jwks, audience = var.audience
@@ -353,6 +367,11 @@ output "listener_arn" {
   value       = aws_lb_listener.http.arn
 }
 
+output "agents_namespace" {
+  description = "Where agents run: its network policy lets in the load balancer alone."
+  value       = local.agents
+}
+
 output "file_system" {
   value = aws_efs_file_system.shared.id
 }
@@ -360,7 +379,7 @@ output "file_system" {
 output "addresses" {
   description = "What the agents are given: the platform's services, by their names in the cluster."
   value = {
-    STOCK_MCP_URL               = "http://stock:8001/mcp"
-    OTEL_EXPORTER_OTLP_ENDPOINT = "http://traces:4317"
+    STOCK_MCP_URL               = "http://stock.default.svc:8001/mcp"
+    OTEL_EXPORTER_OTLP_ENDPOINT = "http://traces.default.svc:4317"
   }
 }

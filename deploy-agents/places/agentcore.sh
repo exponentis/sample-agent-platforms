@@ -18,26 +18,15 @@
 # shellcheck disable=SC2153  # wiring.env's names
 
 ROOT="$(cd "$DEPLOY_AGENTS/.." && pwd)"
+# shellcheck source=places/aws.sh
+. "$DEPLOY_AGENTS/places/aws.sh"
 STACK="$DEPLOY_AGENTS/places/agentcore"
 export TF_DATA_DIR="$HERE/.terraform" AWS_REGION="$REGION"
 STATE="$HERE/terraform.tfstate"
 
-need() { for one in "$@"; do command -v "$one" >/dev/null || { echo "$one is needed" >&2; exit 1; }; done; }
-step() { printf '\n== %s\n' "$*"; }
 tf() { terraform -chdir="$STACK" "$@"; }
 initialized() { tf init -input=false -backend-config="path=$STATE" >/dev/null; }
 made() { [ -f "$STATE" ] && [ -n "$(tf state list 2>/dev/null)" ]; }
-json_list() { python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1].replace(",", " ").split()))' "$1"; }
-
-# Its image's tag: its code's digest (the server, its framework's adapter, its folder, the image's own Dockerfile), so
-# a change is a new tag.
-tag() {
-  local digest
-  digest="$(cd "$ROOT" && find agent-server/common "agent-server/adapters/$FRAMEWORK" agent-server/container \
-      "agents/$AGENT" -type f -not -path '*/__pycache__/*' \
-      | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-12)"
-  echo "$AGENT-$digest"
-}
 
 variables() { # Terraform's, from deploy.env and agent.env (the agent's environment, literal)
   export TF_VAR_platform="$PLATFORM" TF_VAR_agent="$AGENT" TF_VAR_region="$REGION" TF_VAR_discovery_url="$DISCOVERY"
@@ -55,30 +44,6 @@ print(json.dumps(said))' "$HERE/agent.env")"
   TF_VAR_allowed_clients="$(json_list "$ALLOWED_CLIENTS")"
   export TF_VAR_image TF_VAR_environment TF_VAR_model_key_settings TF_VAR_grants TF_VAR_allowed_clients
 }
-
-# Its model's key in its secret: written where the environment gives one other than the one kept, or none is kept
-# (then asked, where there's a terminal). The key goes to the AWS CLI in a file of its own (this CLI takes no
-# --cli-input-json from a pipe), in a directory yours alone, removed on leaving; never printed.
-key_kept() (
-  arn="$(tf output -raw secret_arn)"
-  if [ -n "${!KEY_ENV:-}" ]; then
-    same="$(aws secretsmanager get-secret-value --secret-id "$arn" --query SecretString --output text 2>/dev/null \
-      | python3 -I -c 'import os, sys; print("yes" if sys.stdin.read().rstrip("\n") == os.environ[sys.argv[1]] else "")' \
-        "$KEY_ENV")"
-    [ -z "$same" ] || { echo "kept: its secret has this key already"; exit 0; }
-  elif [ "$(aws secretsmanager list-secret-version-ids --secret-id "$arn" --query 'length(Versions)' --output text)" \
-      -gt 0 ]; then
-    echo "kept: its secret has one ($KEY_ENV in the environment writes another)"
-    exit 0
-  fi
-  typed="$(typed_key "$KEY_ENV")" || exit 1
-  dir="$(mktemp -d)"
-  trap 'rm -rf "${dir:?}"' EXIT
-  printf '%s' "$typed" | python3 -I -c 'import json, sys
-print(json.dumps({"SecretId": sys.argv[1], "SecretString": sys.stdin.read()}))' "$arn" > "$dir/key.json"
-  aws secretsmanager put-secret-value --cli-input-json "file://$dir/key.json" >/dev/null
-  echo "written to its secret"
-)
 
 up() {
   need aws terraform docker python3 shasum
@@ -131,19 +96,13 @@ check() {
   [ -n "$token" ] || { token="$(person)"; who=pat; }
   if [ -n "$token" ]; then
     person_call "$url" "$session" "$token" "$who"
+    { printf '%s\n' "$token"; [ -n "${PERSON_TOKEN:-}" ] || person sam; echo; } \
+      | python3 -I "$DEPLOY_AGENTS/agent_check.py" "$url" \
+      --header "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: $session" || exit 1
   else
     echo "a person's call: not checked (the platform's provider is your own, with no test person; PERSON_TOKEN, a" \
       "person's token, to check it)"
   fi
-}
-
-# The platform's test person pat's token, by its tests' client (deploy-agentcore's bin/lib.sh, person_token); none
-# where the platform's provider is your own (IDENTITY=own). The platform's lib in a subshell: its names stay there.
-person() {
-  ( unset TF_DATA_DIR
-    # shellcheck source=/dev/null
-    . "$PLATFORM_FOLDER/bin/lib.sh"
-    person_token )
 }
 
 # A call as a person (their token): answered with the stock tool's 4, its session kept in its part.
@@ -191,11 +150,6 @@ down() {
     fi
   fi
   echo "Kept: what it kept in the platform's bucket (${SESSIONS%/sessions}/), the owner's to delete"
-}
-
-images() {
-  aws ecr list-images --repository-name "${REGISTRY#*/}" --query "imageIds[?starts_with(imageTag, '$AGENT-')].imageTag" \
-    --output text 2>/dev/null | tr '\t' '\n' | grep -v '^None$' || true
 }
 
 status() {

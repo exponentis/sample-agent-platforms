@@ -14,7 +14,7 @@ writes what its steps read into its out/: wiring.env (its values, the place amon
 container's environment, no secret in it); `--plan` says the wiring, writing nothing.
 
 The place is the platform's way in (INGRESS__KIND): `port`, this machine (deploy-local); `runtime`, AgentCore
-(deploy-agentcore); `path` (deploy-eks) not yet. A model access whose key is each agent's (`keys`) gets the agent's
+(deploy-agentcore); `path`, EKS (deploy-eks). A model access whose key is each agent's (`keys`) gets the agent's
 own named in its place: `env:<PROVIDER>_API_KEY` locally (the key in the agent's secrets file), `aws-secret:<ARN>`
 on AWS (its secret, made for it).
 """
@@ -30,7 +30,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "agent-server" / "common"))
 import platforms  # noqa: E402
 
-PLACES = {"port": "local", "runtime": "agentcore"}  # by the platform's way in
+PLACES = {"port": "local", "runtime": "agentcore", "path": "eks"}  # by the platform's way in
 
 
 
@@ -56,8 +56,9 @@ def environment(settings: dict[str, str], wiring: platforms.Wiring, keys: dict[s
     lines = [f"{name}={keys.get(name, value)}" for name, value in settings.items() if keys.get(name, "") is not None]
     objects = wiring.platform.objects
     if objects is not None:
-        lines += [f"AWS_REGION={objects.region}"] + ([f"AWS_ENDPOINT_URL_S3={objects.endpoint}"]
-                                                     if objects.endpoint else [])
+        # Both names: botocore (boto3) reads AWS_DEFAULT_REGION alone, other SDKs AWS_REGION.
+        lines += [f"AWS_REGION={objects.region}", f"AWS_DEFAULT_REGION={objects.region}"] + (
+            [f"AWS_ENDPOINT_URL_S3={objects.endpoint}"] if objects.endpoint else [])
     given = {name.partition("=")[0] for name in lines}
     own = platforms.read_env(ROOT / "agents" / wiring.agent.id / "agent.env")
     for name, value in own.items():
@@ -71,7 +72,7 @@ def environment(settings: dict[str, str], wiring: platforms.Wiring, keys: dict[s
 
 def model_keys(settings: dict[str, str], wiring: platforms.Wiring, place: str) -> dict[str, str | None]:
     """For each model access whose key is each agent's: the setting, and where this agent's key is named. On
-    AgentCore, None: its stack names its secret's ARN there as it makes it (places/agentcore/main.tf)."""
+    AWS, None: its stack names its secret's ARN there as it makes it (places/<place>/main.tf)."""
     keys = {}
     for name, value in settings.items():
         if name.startswith("MODELS__") and name.endswith("__CREDENTIALS") and value == platforms.KEYS:
@@ -101,9 +102,13 @@ def values(folder: Path, settings: dict[str, str], wiring: platforms.Wiring, pla
                  "IMAGE": f"{agent.id}:local", "CONTAINER": f"{said['PLATFORM']}-agent-{agent.id}"}
     else:
         said |= {"REGION": platform.objects.region if platform.objects else settings.get("OBJECTS__REGION", ""),
-                 "REGISTRY": settings.get("PLATFORM__REGISTRY", ""),
-                 "DISCOVERY": f"{platform.identity.issuer.rstrip('/')}/.well-known/openid-configuration",
-                 "ALLOWED_CLIENTS": ",".join(platform.identity.audience)}
+                 "REGISTRY": settings.get("PLATFORM__REGISTRY", "")}
+        if place == "agentcore":
+            said |= {"DISCOVERY": f"{platform.identity.issuer.rstrip('/')}/.well-known/openid-configuration",
+                     "ALLOWED_CLIENTS": ",".join(platform.identity.audience)}
+        else:  # eks: the agent at /<id> on the platform's load balancer
+            said |= {"ADDRESS": wiring.address or "", "PORT": settings.get("AGENTS__PORT", ""),
+                     "GRACE": settings.get("LIFECYCLE__GRACE_S", "")}
         if not said["REGISTRY"]:
             raise SystemExit(f"{folder.name} names no registry (PLATFORM__REGISTRY): nowhere to push the image")
     return said
@@ -177,7 +182,7 @@ def wire(target: Path, plan: bool) -> None:
     kind = wiring.platform.ingress.kind
     if kind not in PLACES:
         raise SystemExit(f"{folder.name}: its way in is {kind!r}; agents are hosted where it's "
-                         f"{' or '.join(PLACES)} (deploy-eks's path: not yet)")
+                         f"{' or '.join(PLACES)}")
     place = PLACES[kind]
     keys = model_keys(settings, wiring, place)
     said = {"PLACE": place} | values(folder, settings, wiring, place, keys)
@@ -199,7 +204,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python3 deploy-agents/deploy_agent.py", description=__doc__.split("\n\n")[0])
     steps = parser.add_subparsers(dest="step", required=True)
     made = steps.add_parser("new", help="an agent's deploy folder on a platform")
-    made.add_argument("platform", help="the platform's deploy folder: deploy-local, deploy-agentcore")
+    made.add_argument("platform", help="the platform's deploy folder: deploy-local, deploy-agentcore, deploy-eks")
     made.add_argument("agent", help="an agent's id: agents/<agent>/")
     wiring = steps.add_parser("wire", help="an agent's deploy folder wired to its platform as it is now")
     wiring.add_argument("folder", help="the agent's deploy folder: deploy-agents/deploy-<agent>-<platform>")
