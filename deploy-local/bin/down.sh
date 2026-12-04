@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The platform down on this machine. Its data stays (the volumes: Postgres, S3, the identity provider; the
-# sandboxes, stopped, with their files), unless --all.
+# The platform down on this machine, its settings (platform.env) with it. Its data stays (the volumes: Postgres, S3,
+# the identity provider; the sandboxes, stopped, with their files), unless --all.
 #
 #   bin/down.sh          the services stopped and removed; the data kept, the next up has it
 #   bin/down.sh --all    the data too: the volumes, the sessions' sandboxes and theirs, the sandboxes' network
@@ -39,3 +39,6 @@ if [ "$all" = 1 ]; then
 else
   compose down
 fi
+# The settings say what's up: gone with it, written again by the next up.
+rm -f "$SETTINGS"
+echo "The settings, platform.env, removed"

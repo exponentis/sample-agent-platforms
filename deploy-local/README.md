@@ -4,7 +4,8 @@ The agent platform on this machine, by Docker Compose, from nothing. Everything 
 Compose file, the identity provider's realm, the three images' sources, and the scripts that run them in order. It
 needs nothing else of the project it came from; copy it anywhere.
 
-It makes the platform alone. Agents are run beside it, each joining its networks.
+It makes the platform alone. Agents are run beside it, each joining its networks. What it offers them is written
+into `platform.env`, the platform's side of [the contract](../CONTRACT.md), and checked at each up.
 
 ## What it runs
 
@@ -23,10 +24,13 @@ sandboxes). An agent joins both. `*.localhost` resolves to the loopback on this 
 
 ```
 deploy.env.example        settings: copy to deploy.env
+platform.env              what the platform offers agents, the contract's names; written by up.sh (not in git)
 compose.yaml              the five services
 identity/realm.json.tmpl  the realm, its secrets filled in by up.sh
 bin/up.sh                 the platform up, start to finish (safe to run again), ending with check.sh
-bin/check.sh              stock called as an agent calls it, and a session's sandbox made, reached and removed
+bin/check.sh              platform.env checked; stock called as an agent calls it; a sandbox made, reached, removed
+bin/platform_check.py     platform.env read as the contract reads it, then against what's there, from the network
+bin/platform_check_test.sh  platform_check.py given a wrong case for each rule, each to be refused
 bin/mcp_check.py          its MCP calls, run in stock's container
 bin/sandbox_check.sh      its sandbox steps, run in a container on the sandboxes' network
 bin/down.sh               the platform down; --all for its data too
@@ -71,7 +75,7 @@ cp deploy.env.example deploy.env     # then fill it in: NAME, the ports, CLIENT_
 bin/up.sh
 ```
 
-`up.sh` runs seven steps, each printed as it starts:
+`up.sh` runs eight steps, each printed as it starts:
 
 1. **Secrets**: made in `KEYS_DIR` if they aren't there; `realm.json` and `s3.json` written from them.
 2. **Images**: `NAME-stock:local`, `NAME-sandbox:local`, `NAME-sandbox-maker:local`, built here.
@@ -82,15 +86,52 @@ bin/up.sh
 5. **The scope `stock/call`**, by Keycloak's admin CLI in its container, if it isn't there (an import that names a
    scope drops Keycloak's built-in ones, so it's made after), and given to the agents' client as optional.
 6. **The bucket**, by SeaweedFS's shell, if it isn't there.
-7. **Check**: `bin/check.sh`. A token of the agents' client from Keycloak; inside the network, a call with no token
-   refused (401), `stock_level S-1` answering "S-1: 4 in stock", and `caller`; then a sandbox made by the maker,
-   reached by ssh with the agents' key (its host key checked against `sandbox_host.pub`), and removed.
+7. **The settings**, `platform.env`, written from `deploy.env` and what's made: the platform's side of
+   [the contract](../CONTRACT.md), and the additions (stock, the sandboxes). No secret in it: a secret is named
+   (`env:AGENTS_SECRET`), its value in `KEYS_DIR`.
+8. **Check**: `bin/check.sh`.
+   - The settings: no secret's value in them; read as the contract reads them; then against what's there, from the
+     platform's network (`bin/platform_check.py` in a container of stock's image). The issuer's discovery document
+     names the same issuer and keys. A token of `pat`'s, from the tests' client, passes the check an agent makes
+     with them. The bucket refuses an anonymous call, and SeaweedFS's shell lists it. Stock refuses a call without
+     a token.
+   - Stock, with a token of the agents' client from Keycloak, inside the network: a call with no token refused
+     (401), `stock_level S-1` answering "S-1: 4 in stock", and `caller`.
+   - A sandbox made by the maker, reached by ssh with the agents' key (its host key checked against
+     `sandbox_host.pub`), and removed.
+
+`bin/platform_check_test.sh`, with the platform up, gives the checker a wrong case for each rule (an unknown
+setting, no issuer, a way in of no kind, a secret's value in place of its name, an audience the tokens don't carry,
+and so on) and expects each refused, saying why.
 
 ## What the agents get
 
-- `STOCK_MCP_URL=http://stock:8001/mcp`, and the issuer `http://identity.localhost:IDENTITY_PORT/realms/NAME`, the
+`platform.env` says it in the contract's names, as an agent's deploy reads it:
+
+```
+PLATFORM__NETWORK=NAME_default
+IDENTITY__ISSUER=http://identity.localhost:IDENTITY_PORT/realms/NAME
+IDENTITY__JWKS=its keys   IDENTITY__AUDIENCE=NAME-agents   IDENTITY__USER_CLAIM=sub
+INGRESS__KIND=port   INGRESS__HOST=127.0.0.1   INGRESS__ORIGINS=CLIENT_URL's origin   AGENTS__PORT=8080
+LIFECYCLE__GRACE_S=8
+OBJECTS__ENDPOINT=http://objects.localhost:OBJECTS_PORT   OBJECTS__REGION=us-east-1   OBJECTS__CREDENTIALS=keys
+STORES__SESSIONS__S3=s3://BUCKET   STORES__WORKSPACES__S3=s3://BUCKET
+MODELS__ANTHROPIC__PROVIDER=anthropic   MODELS__ANTHROPIC__CREDENTIALS=keys
+MODELS__ANTHROPIC__ALLOWED=MODELS_ALLOWED   MODELS__DEFAULT__ACCESS=anthropic   MODELS__DEFAULT__ID=MODEL_DEFAULT
+DATABASE__ENDPOINT=postgresql://postgres:5432   DATABASE__CREDENTIALS=keys
+TOOLS__STOCK__URL, __SCOPE, __CLIENT, __CREDENTIALS=env:AGENTS_SECRET          (an addition)
+SANDBOXES__URL, __NETWORK, __CREDENTIALS=env:SANDBOX_MAKER_KEY, __SSH_KEY, __HOST_KEY      (an addition)
+```
+
+No telemetry, expiry or sessions database: no settings for them, so an agent needing one is refused ([what's not
+here](../CONTRACT.md#what-each-place-offers)). The models are Anthropic's, those deploy.env allows; each agent's key
+is given it when it's hosted. In detail, with the secrets' places:
+
+- Stock at `http://stock:8001/mcp`, and the issuer `http://identity.localhost:IDENTITY_PORT/realms/NAME`, the
   agents' client `NAME-agents` and its secret (`AGENTS_SECRET` in `secrets.env`).
-- S3 at `http://objects.localhost:OBJECTS_PORT`, its keys `S3_KEY_ID` and `S3_SECRET`, the bucket `BUCKET`.
+- S3 at `http://objects.localhost:OBJECTS_PORT`, its keys `S3_KEY_ID` and `S3_SECRET`, the bucket `BUCKET`. One
+  identity for every agent, made before the contract; the contract's `keys` are made for each agent, limited to
+  its part `BUCKET/<agent id>/`, by its access, with agents (a known gap till then).
 - Postgres at `postgres:5432` (its admin's password `POSTGRES_PASSWORD`, for making an agent's database and role).
 - A session's sandbox from `http://sandbox:8080` (`SANDBOX_MAKER_KEY`), reached by ssh as `agent` with
   `sandbox_agents`, trusting `sandbox_host.pub` under the sandboxes' names (`NAME-sandbox-s-*`).
@@ -123,6 +164,12 @@ afresh with the same secrets.
 ## Known gaps
 
 - **No traces collector** (above).
+- **No expiry**: SeaweedFS keeps a tag rule but didn't apply one when tried, so `OBJECTS__EXPIRES` isn't offered
+  here; a session's events and given files stay till removed.
+- **One S3 identity for every agent**, the whole bucket theirs: an agent's own keys, limited to its part, come with
+  agents' access ([the contract](../CONTRACT.md#the-rules-agents-are-held-to)).
+- **Agents join the platform's networks**, so they reach each other; the contract has each on a network of its own
+  that the services join, which comes with agents.
 - **The sandboxes reach each other and the internet.** They share one network, `NAME_sandbox`, with no policy on it;
   another sandbox's sshd still lets in the agents' key alone. On EKS a NetworkPolicy keeps them apart.
 - **No memory or CPU limit on a sandbox**, only one of processes: one session's sandbox can take what the machine
@@ -139,3 +186,4 @@ afresh with the same secrets.
   address is one.
 - The sandboxes' network is made by `up.sh` and kept by `down.sh`.
 - `check.sh` is new: the platform checked end to end at each up.
+- `platform.env` is new: what the platform offers, in the contract's names, written and checked at each up.

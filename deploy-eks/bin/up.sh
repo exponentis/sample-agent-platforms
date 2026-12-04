@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The EKS platform up, from nothing: the foundation, the identity provider, the images, the cluster, and what runs
-# in it. Every step can be run again: an up that stopped part way is finished by running it again.
+# in it; then its settings for agents written (platform.env, the contract's platform side) and the platform checked,
+# the settings against what's there among it. Every step can be run again: an up that stopped part way is
+# finished by running it again.
 #
 #   bin/up.sh
 #
-# Some 20-25 minutes the first time (the cluster alone some 15). See the README.
+# Some 30-35 minutes the first time (the cluster alone some 15, Postgres some 8). See the README.
 # shellcheck source=bin/lib.sh
 . "$(dirname "$0")/lib.sh"
 need aws terraform kubectl docker ssh-keygen
@@ -12,11 +14,11 @@ docker buildx version >/dev/null 2>&1 || { echo "Docker's buildx is needed (and 
 aws sts get-caller-identity >/dev/null || { echo "The AWS CLI isn't signed in" >&2; exit 1; }
 start=$(date +%s)
 
-step "1/11 The foundation: repositories, network, the Postgres group"
+step "1/12 The foundation: repositories, network, the bucket, Postgres (some 8 minutes the first time)"
 tf foundation init -input=false >/dev/null
 tf foundation apply -input=false -auto-approve
 
-step "2/11 The identity provider"
+step "2/12 The identity provider"
 if [ "$IDENTITY" = cognito ]; then
   tf identity init -input=false >/dev/null
   tf identity apply -input=false -auto-approve
@@ -25,7 +27,7 @@ else
   echo "Your own: $ISSUER"
 fi
 
-step "3/11 The images, for amd64 and arm64"
+step "3/12 The images, for amd64 and arm64"
 stock_repository="$(tf foundation output -raw stock_repository)"
 registry="${stock_repository%%/*}"
 aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
@@ -44,26 +46,26 @@ build() { # an image, built and pushed unless its tag is there already
 build stock "$STOCK_TAG"
 build sandbox "$SANDBOX_TAG"
 
-step "4/11 The sandbox's ssh keys, in $KEYS"
+step "4/12 The sandbox's ssh keys, in $KEYS"
 mkdir -p "$KEYS"
 chmod 700 "$KEYS"
 [ -f "$KEYS/sandbox_host" ] || ssh-keygen -q -t ed25519 -N '' -C sandbox -f "$KEYS/sandbox_host"
 [ -f "$KEYS/sandbox_agents" ] || ssh-keygen -q -t ed25519 -N '' -C agents -f "$KEYS/sandbox_agents"
 echo "The sandbox's own (sandbox_host) and the agents' (sandbox_agents)"
 
-step "5/11 The cluster and what's around it (some 15 minutes the first time)"
+step "5/12 The cluster and what's around it (some 15 minutes the first time)"
 platform_vars
 tf platform init -input=false >/dev/null
 tf platform apply -input=false -auto-approve
 
-step "6/11 kubectl's configuration, out/kubeconfig"
+step "6/12 kubectl's configuration, out/kubeconfig"
 kubeconfig || { echo "No cluster $PREFIX" >&2; exit 1; }
 kubectl get namespace default >/dev/null
 
-step "7/11 Storage classes, and network policies enforced"
+step "7/12 Storage classes, and network policies enforced"
 kubectl apply -f "$OUT/k8s/storage.yaml" -f "$OUT/k8s/network-policy.yaml"
 
-step "8/11 KEDA and agent-sandbox, from k8s/vendor (checked against SHA256SUMS)"
+step "8/12 KEDA and agent-sandbox, from k8s/vendor (checked against SHA256SUMS)"
 (
   cd "$ROOT/k8s/vendor" || exit 1
   if command -v sha256sum >/dev/null; then sha256sum --check --quiet SHA256SUMS; else shasum -a 256 --check --quiet SHA256SUMS; fi
@@ -79,7 +81,7 @@ kubectl wait --for=condition=established --timeout=600s crd/sandboxes.agents.x-k
   crd/sandboxtemplates.extensions.agents.x-k8s.io
 kubectl -n agent-sandbox-system rollout status deployment/agent-sandbox-controller --timeout=600s
 
-step "9/11 The sandbox's template, its Secret, and the services"
+step "9/12 The sandbox's template, its Secret, and the services"
 kubectl apply -f "$OUT/k8s/sessions.yaml"
 kubectl create secret generic "$PREFIX-env" --namespace "$PREFIX-sandbox" \
     --from-file=SANDBOX_HOST_KEY="$KEYS/sandbox_host" \
@@ -92,7 +94,7 @@ for deployment in stock traces; do
   kubectl rollout status "deployment/$deployment" --timeout=600s
 done
 
-step "10/11 Each pod given its role by Pod Identity"
+step "10/12 Each pod given its role by Pod Identity"
 # A pod made in the seconds before its Pod Identity association took effect has no credentials: restarted, once.
 bare() { # the services with a running pod that has no credentials
   local deployment
@@ -116,10 +118,72 @@ if [ -n "$missing" ]; then
 fi
 echo "stock and traces have their role's credentials"
 
-step "11/11 Checked as an agent uses it: stock with a token, a session's sandbox (bin/check.sh)"
+step "11/12 The platform's settings, $SETTINGS"
+# What the platform offers agents, in the contract's names (../CONTRACT.md), from what's made. No secret in it: a
+# secret is named where an agent finds it (env:NAME). A slot this platform doesn't fill has no setting, so an agent
+# needing it is refused by the contract. The way in is the load balancer's address, over HTTP until it has a domain
+# (a known gap: the contract's `path` is HTTPS on a domain).
+if [ "$IDENTITY" = cognito ]; then
+  # The people's client and, an addition for the checks, the tests' (pat's)
+  people="$(tf identity output -raw people_client_id),$(tf identity output -raw tests_client_id)"
+  agents_client="$(tf identity output -raw agents_client_id)"
+else
+  people="$PEOPLE_CLIENT_ID" agents_client="${AGENTS_CLIENT_ID:-}"
+fi
+way_in="$(tf platform output -raw way_in)"
+{
+  echo "# deploy-eks's platform settings, written by bin/up.sh: the contract's platform side (../CONTRACT.md)."
+  echo "PLATFORM__NAME=$NAME"
+  echo "PLATFORM__REGISTRY=$(tf foundation output -raw agents_repository)"
+  echo
+  echo "IDENTITY__ISSUER=$TF_VAR_issuer"
+  echo "IDENTITY__JWKS=$TF_VAR_jwks"
+  echo "IDENTITY__AUDIENCE=$people"
+  echo "IDENTITY__USER_CLAIM=sub"
+  echo
+  echo "INGRESS__KIND=path"
+  echo "INGRESS__HOST=${way_in#*://}"
+  [ -z "$(origins "${CALLBACK_URLS:-}")" ] || echo "INGRESS__ORIGINS=$(origins "$CALLBACK_URLS")"
+  echo "AGENTS__PORT=8080"
+  echo "LIFECYCLE__GRACE_S=25"
+  echo
+  echo "OBJECTS__REGION=$AWS_REGION"
+  echo "OBJECTS__CREDENTIALS=role"
+  echo "OBJECTS__EXPIRES=$(tf foundation output -json expires_days | tr -d '[] \n')"
+  echo "STORES__SESSIONS__S3=s3://$(tf foundation output -raw bucket)"
+  echo "STORES__WORKSPACES__S3=s3://$(tf foundation output -raw bucket)"
+  echo "TELEMETRY__ENDPOINT=http://traces:4317"
+  echo
+  echo "MODELS__ANTHROPIC__PROVIDER=anthropic"
+  echo "MODELS__ANTHROPIC__CREDENTIALS=keys"
+  echo "MODELS__ANTHROPIC__ALLOWED=$MODELS_ALLOWED"
+  echo "MODELS__DEFAULT__ACCESS=anthropic"
+  echo "MODELS__DEFAULT__ID=$MODEL_DEFAULT"
+  echo
+  echo "DATABASE__ENDPOINT=postgresql://$(tf foundation output -raw database_host):5432?sslmode=require"
+  echo "DATABASE__CREDENTIALS=keys"
+  echo
+  echo "# Additions, beyond the contract (../CONTRACT.md, Additions): no need of an agent's is matched to them yet; an"
+  echo "# agent using one is given their secrets by its own deploy, by these names."
+  echo "TOOLS__STOCK__URL=http://stock:8001/mcp"
+  echo "TOOLS__STOCK__SCOPE=stock/call"
+  [ -z "$agents_client" ] || echo "TOOLS__STOCK__CLIENT=$agents_client"
+  echo "TOOLS__STOCK__CREDENTIALS=env:AGENTS_SECRET"
+  echo "SANDBOXES__NAMESPACE=$PREFIX-sandbox"
+  echo "SANDBOXES__TEMPLATE=sandbox"
+  echo "SANDBOXES__SSH_KEY=env:SANDBOX_SSH_KEY"
+  echo "SANDBOXES__HOST_KEY=$(cut -d' ' -f1,2 "$KEYS/sandbox_host.pub")"
+} > "$SETTINGS.new"
+mv "$SETTINGS.new" "$SETTINGS"
+echo "written"
+
+step "12/12 Checked as an agent uses it: the settings, stock, the bucket, Postgres, a sandbox (bin/check.sh)"
 "$ROOT/bin/check.sh"
 
 echo
 echo "The platform is up ($(( $(date +%s) - start )) s)."
+echo "Settings:   $SETTINGS"
 echo "The way in: $(tf platform output -raw way_in)"
 echo "kubectl:    export KUBECONFIG=$KUBECONFIG"
+echo "The bucket: s3://$(tf foundation output -raw bucket)"
+echo "Postgres:   $(tf foundation output -raw database_host):5432"

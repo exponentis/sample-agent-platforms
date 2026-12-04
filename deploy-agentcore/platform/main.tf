@@ -7,6 +7,9 @@
 # - The gateway: MCP, its callers' tokens checked (the people's client), every tool call decided by its policy engine
 #   (ENFORCE: Cedar policies, policies.tf). It calls stock on the person's behalf: the person's token exchanged
 #   (RFC 8693) by AgentCore Identity's token vault, through a credential provider holding the agents' client.
+# - The way out of the foundation's private subnets: a NAT gateway (one, in the public subnet) and the route to it.
+#   An agent's runtime in the VPC, there to reach Postgres, has no internet without it (the model's API, the identity
+#   provider, AWS's services). Billed by the hour, so it's here and not in the foundation: down takes it away.
 # - Two roles: the runtime's (pull its image, write its logs, traces and metrics) and the gateway's (its workload
 #   identity's tokens, the credential provider and its secret, the policy engine).
 
@@ -37,6 +40,16 @@ variable "region" {
 
 variable "stock_image" {
   type = string
+}
+
+variable "public_subnet_id" {
+  description = "The foundation's public subnet, where the NAT gateway goes."
+  type        = string
+}
+
+variable "private_route_table_id" {
+  description = "The foundation's private subnets' route table, given its way out here."
+  type        = string
 }
 
 variable "issuer" {
@@ -158,6 +171,25 @@ resource "aws_iam_role_policy" "gateway" {
       },
     ]
   })
+}
+
+# The way out for the runtimes in the VPC
+
+resource "aws_eip" "nat" {
+  domain = "vpc"
+  tags   = { Name = "${var.name}-nat" }
+}
+
+resource "aws_nat_gateway" "this" {
+  subnet_id     = var.public_subnet_id
+  allocation_id = aws_eip.nat.id
+  tags          = { Name = "${var.name}-nat" }
+}
+
+resource "aws_route" "out" {
+  route_table_id         = var.private_route_table_id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.this.id
 }
 
 # The credential provider: the agents' client in AgentCore Identity's token vault, exchanging a person's token

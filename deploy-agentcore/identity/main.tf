@@ -3,7 +3,8 @@
 #
 # A user pool on the Essentials plan; a domain with managed login (version 2), which Cognito's token exchange needs;
 # a resource server `stock` with one scope, `stock/call`; the agents' client (a secret, the client credentials grant,
-# token exchange with an actor) and the people's client (the authorization code flow), each branded.
+# token exchange with an actor) and the people's client (the authorization code flow), each branded. An addition for
+# the scripts' checks, as deploy-local's: a test person, pat, and the tests' client signing pat in.
 
 terraform {
   required_version = ">= 1.11"
@@ -95,6 +96,33 @@ resource "aws_cognito_user_pool_client" "people" {
   explicit_auth_flows                  = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
 }
 
+# The tests' client and its person, pat: an addition, for the scripts' checks (an agent's check.sh calls it as pat). It
+# signs in by AWS's admin call alone (ALLOW_ADMIN_USER_PASSWORD_AUTH: an IAM caller allowed
+# cognito-idp:AdminInitiateAuth on this pool), never by a password sent to Cognito's public endpoints, nor by its
+# managed login: no OAuth flow. pat's password is made here, kept in this stack's state (yours alone, as the agents'
+# client secret is), and never printed.
+resource "aws_cognito_user_pool_client" "tests" {
+  name                = "${var.name}-tests"
+  user_pool_id        = aws_cognito_user_pool.this.id
+  explicit_auth_flows = ["ALLOW_ADMIN_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+}
+
+resource "random_password" "pat" {
+  length           = 32
+  min_upper        = 1
+  min_lower        = 1
+  min_numeric      = 1
+  min_special      = 1
+  override_special = "!#%*-_=+"
+}
+
+resource "aws_cognito_user" "pat" {
+  user_pool_id   = aws_cognito_user_pool.this.id
+  username       = "pat"
+  password       = random_password.pat.result
+  message_action = "SUPPRESS"
+}
+
 resource "aws_cognito_managed_login_branding" "client" {
   for_each                    = { agents = awscc_cognito_user_pool_client.agents.client_id, people = aws_cognito_user_pool_client.people.id }
   user_pool_id                = aws_cognito_user_pool.this.id
@@ -140,4 +168,15 @@ output "agents_client_secret" {
 
 output "people_client_id" {
   value = aws_cognito_user_pool_client.people.id
+}
+
+output "tests_client_id" {
+  description = "The tests' client: pat's tokens are for it."
+  value       = aws_cognito_user_pool_client.tests.id
+}
+
+output "tests_password" {
+  description = "pat's password, for the scripts' checks (bin/lib.sh's person_token)."
+  value       = random_password.pat.result
+  sensitive   = true
 }

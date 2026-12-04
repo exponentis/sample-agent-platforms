@@ -1,13 +1,13 @@
 #!/bin/sh
 # A session's sandbox made, reached and removed, as an agent's run does (run by check.sh in a throwaway container of
-# the sandbox image on the sandboxes' network): the maker asked for one (its key, SANDBOX_MAKER_KEY, from the
-# environment), ssh'd into with the agents' key (/key), its host key checked against the platform's (/host.pub),
-# then deleted with its volume. NAME: the sandbox's session name, s- and 32 hex digits.
+# the sandbox image on the sandboxes' network): the maker asked for one (at SANDBOX_URL, its key SANDBOX_MAKER_KEY,
+# both from the environment), ssh'd into with the agents' key (/key), its host key checked against the platform's
+# (/host.pub), then deleted with its volume. NAME: the sandbox's session name, s- and 32 hex digits.
 set -eu
 asked() { # method, path: the maker's answer
   python3 - "$1" "$2" <<'PY'
 import json, os, sys, urllib.request
-asked = urllib.request.Request("http://sandbox:8080" + sys.argv[2], method=sys.argv[1], data=b"",
+asked = urllib.request.Request(os.environ["SANDBOX_URL"] + sys.argv[2], method=sys.argv[1], data=b"",
                                headers={"Authorization": "Bearer " + os.environ["SANDBOX_MAKER_KEY"]})
 with urllib.request.urlopen(asked, timeout=330) as said:
     print(json.load(said).get("host", ""))

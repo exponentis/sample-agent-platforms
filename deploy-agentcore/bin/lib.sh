@@ -16,6 +16,8 @@ set -a
 set +a
 
 : "${NAME:?deploy.env: NAME}" "${AWS_REGION:?deploy.env: AWS_REGION}" "${STOCK_TAG:?deploy.env: STOCK_TAG}"
+: "${VPC_CIDR:?deploy.env: VPC_CIDR}" "${ZONE_IDS:?deploy.env: ZONE_IDS}"
+: "${MODELS_ALLOWED:?deploy.env: MODELS_ALLOWED}" "${MODEL_DEFAULT:?deploy.env: MODEL_DEFAULT}"
 case "${IDENTITY:-}" in
   cognito) : "${CALLBACK_URLS:?deploy.env: CALLBACK_URLS, with IDENTITY=cognito}" ;;
   own) : "${ISSUER:?deploy.env: ISSUER, with IDENTITY=own}" "${JWKS:?deploy.env: JWKS, with IDENTITY=own}" \
@@ -27,7 +29,16 @@ esac
 export AWS_REGION
 # Terraform reads its variables from TF_VAR_*; a stack ignores those it doesn't declare.
 export TF_VAR_name="$NAME" TF_VAR_region="$AWS_REGION" TF_VAR_callback_urls="${CALLBACK_URLS:-[]}"
+export TF_VAR_vpc_cidr="$VPC_CIDR" TF_VAR_zone_ids="$ZONE_IDS"
 export TF_IN_AUTOMATION=1
+
+# The platform's settings for agents, written by bin/up.sh (../CONTRACT.md): NAME=value, the rest of the line the
+# value, never sourced.
+SETTINGS="$ROOT/platform.env"
+setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -1; }
+
+# The origins of a JSON list of URLs (CALLBACK_URLS), comma-separated: scheme, host and port each.
+origins() { grep -oE '[a-z]+://[^/"]+' <<<"$1" | sort -u | paste -sd, -; }
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -51,16 +62,39 @@ made() {
   [ -n "$(tf "$1" state list)" ]
 }
 
-# The identity provider's values: the issuer, its keys, the two clients.
+# The identity provider's values: the issuer, its keys, the two clients; with Cognito the tests' client too (an
+# addition: pat's, for the checks).
 identity_vars() {
+  TESTS_CLIENT_ID=""
   if [ "$IDENTITY" = cognito ]; then
     tf identity init -input=false >/dev/null
     ISSUER="$(tf identity output -raw issuer)"
     JWKS="$(tf identity output -raw jwks)"
     AGENTS_CLIENT_ID="$(tf identity output -raw agents_client_id)"
     PEOPLE_CLIENT_ID="$(tf identity output -raw people_client_id)"
+    TESTS_CLIENT_ID="$(tf identity output -raw tests_client_id)"
   fi
 }
+
+# The test person pat's access token, by the tests' client: Cognito's admin sign-in, as this machine's AWS caller, the
+# password from identity's state, on no command line and never printed. The request goes to the AWS CLI in a file of
+# its own (this CLI takes no --cli-input-json from a pipe), in a directory yours alone, removed on leaving, a failure
+# too. With IDENTITY=own: none, nothing printed.
+person_token() (
+  [ "$IDENTITY" = cognito ] || exit 0
+  tf identity init -input=false >/dev/null
+  pool="$(tf identity output -raw user_pool_id)"
+  client="$(tf identity output -raw tests_client_id)"
+  dir="$(mktemp -d)"
+  trap 'rm -rf "${dir:?}"' EXIT
+  tf identity output -raw tests_password | python3 -I -c '
+import json, sys
+print(json.dumps({"UserPoolId": sys.argv[1], "ClientId": sys.argv[2], "AuthFlow": "ADMIN_USER_PASSWORD_AUTH",
+                  "AuthParameters": {"USERNAME": "pat", "PASSWORD": sys.stdin.read()}}))' "$pool" "$client" \
+    > "$dir/sign-in.json"
+  aws cognito-idp admin-initiate-auth --cli-input-json "file://$dir/sign-in.json" \
+    --query AuthenticationResult.AccessToken --output text
+)
 
 # The agents' client secret: Cognito's from identity's state; your own provider's asked for, unless it's in the shell.
 agents_secret() {
@@ -82,10 +116,36 @@ platform_vars() {
   tf foundation init -input=false >/dev/null
   identity_vars
   TF_VAR_stock_image="$(tf foundation output -raw stock_repository):$STOCK_TAG"
-  export TF_VAR_stock_image
+  # A foundation made before it had a network has no such outputs: a down still goes through, the next up makes it.
+  TF_VAR_public_subnet_id="$(tf foundation output -raw public_subnet_id 2>/dev/null || echo none)"
+  TF_VAR_private_route_table_id="$(tf foundation output -raw private_route_table_id 2>/dev/null || echo none)"
+  export TF_VAR_stock_image TF_VAR_public_subnet_id TF_VAR_private_route_table_id
   export TF_VAR_issuer="$ISSUER" TF_VAR_jwks="$JWKS"
   export TF_VAR_agents_client_id="$AGENTS_CLIENT_ID" TF_VAR_people_client_id="$PEOPLE_CLIENT_ID"
   TF_VAR_stock_client_id="$AGENTS_CLIENT_ID"
   TF_VAR_stock_client_secret="$(agents_secret)"
   export TF_VAR_stock_client_id TF_VAR_stock_client_secret
+}
+
+# The settings' registry and expiry rules against what's in the account: the repository there; for each of
+# OBJECTS__EXPIRES's days, a rule of the sessions' bucket removing what's tagged expires=<days> after those days.
+registry_and_expiry() {
+  local registry expires bucket rules days
+  registry="$(setting PLATFORM__REGISTRY)"
+  [ "$(aws ecr describe-repositories --repository-names "${registry#*/}" --output text \
+      --query 'repositories[0].repositoryUri' 2>/dev/null)" = "$registry" ] \
+    || { echo "PLATFORM__REGISTRY: no repository $registry" >&2; return 1; }
+  echo "PLATFORM__REGISTRY: the repository there"
+  expires="$(setting OBJECTS__EXPIRES)"
+  bucket="$(setting STORES__SESSIONS__S3)"
+  bucket="${bucket#s3://}"
+  # shellcheck disable=SC2016  # the backquotes are JMESPath's
+  rules="$(aws s3api get-bucket-lifecycle-configuration --bucket "$bucket" --output text \
+    --query 'Rules[?Status==`Enabled`].[Filter.Tag.Key,Filter.Tag.Value,Expiration.Days]' 2>/dev/null || true)"
+  for days in ${expires//,/ }; do
+    awk -v d="$days" '$1 == "expires" && $2 == d && $3 == d { found = 1 } END { exit !found }' <<<"$rules" \
+      || { echo "OBJECTS__EXPIRES: $bucket has no rule removing what's tagged expires=$days after $days days" >&2
+           return 1; }
+  done
+  echo "OBJECTS__EXPIRES: $bucket removes what's tagged expires=<days> after those days, for $expires"
 }

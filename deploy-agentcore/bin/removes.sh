@@ -23,3 +23,4 @@ fi
 for stack in "${stacks[@]}"; do
   if made "$stack"; then tf "$stack" state list | sed "/^data\./d" | sed "s/^/$(printf '%-12s' "$stack") /"; fi
 done
+[ ! -f "$SETTINGS" ] || echo "file         platform.env"

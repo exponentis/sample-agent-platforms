@@ -4,8 +4,9 @@
 # AWS runs the nodes (Auto Mode's general-purpose pool), their block storage, their load balancers and Pod Identity's
 # agent. Add-ons: metrics-server (what autoscalers measure CPU by) and the EFS CSI driver (claims shared by many
 # pods). An EFS file system with a mount target in each subnet. Pod Identity roles: the EFS driver's, KEDA's (reads
-# CloudWatch metrics) and the default service account's (sends traces to X-Ray). A load balancer for callers, whose
-# listener answers 404 until an agent adds its rule. 5432 into the foundation's Postgres group from the cluster.
+# CloudWatch metrics) and the default service account's (sends traces to X-Ray; reads and writes the foundation's
+# bucket). A load balancer for callers, whose listener answers 404 until an agent adds its rule. 5432 into the
+# foundation's Postgres group from the cluster.
 # Whoever runs the apply is the cluster's admin.
 
 terraform {
@@ -44,6 +45,11 @@ variable "subnet_ids" {
 
 variable "postgres_group_id" {
   description = "The foundation's Postgres security group, let in on 5432 from the cluster."
+  type        = string
+}
+
+variable "bucket" {
+  description = "The foundation's bucket, which the default service account's role reads and writes."
   type        = string
 }
 
@@ -145,8 +151,12 @@ resource "aws_iam_role_policy" "pods" {
   name = "pods"
   role = aws_iam_role.pod["pods"].id
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Resource = "*", Action = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"] }]
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Resource = "*", Action = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"] },
+      { Effect = "Allow", Resource = "arn:aws:s3:::${var.bucket}/*", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"] },
+      { Effect = "Allow", Resource = "arn:aws:s3:::${var.bucket}", Action = "s3:ListBucket" },
+    ]
   })
 }
 

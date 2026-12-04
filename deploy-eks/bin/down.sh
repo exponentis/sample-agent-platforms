@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The EKS platform down: what runs in the cluster, then the cluster and what's around it. The foundation and the
-# identity provider stay, unless --all.
+# The EKS platform down: what runs in the cluster, then the cluster and what's around it, its settings
+# (platform.env) with it. The foundation and the identity provider stay, unless --all.
 #
 #   bin/down.sh          the platform alone (the next up takes some 15 minutes again)
-#   bin/down.sh --all    the identity provider and the foundation too: the images and the user pool with them
+#   bin/down.sh --all    the identity provider and the foundation too: the images, the user pool, the bucket and
+#                        all in it, and Postgres with every agent's database (no snapshot kept)
 #
 # Refused while anything but the platform runs in the cluster's default namespace: take the agents down first.
 # shellcheck source=bin/lib.sh
@@ -42,6 +43,8 @@ if made platform; then
   tf platform destroy -input=false -auto-approve
 fi
 rm -f "$KUBECONFIG"
+# The settings say what's up: gone with it, written again by the next up.
+rm -f "$SETTINGS"
 
 if [ "$all" = 1 ]; then
   if [ "$IDENTITY" = cognito ] && made identity; then

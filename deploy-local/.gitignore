@@ -1,2 +1,4 @@
-# This deployment's settings: never in git. Its secrets are outside the folder (KEYS_DIR).
+# This deployment's settings (deploy.env) and what bin/up.sh writes from them (platform.env): never in git.
+# Its secrets are outside the folder (KEYS_DIR).
 deploy.env
+platform.env
