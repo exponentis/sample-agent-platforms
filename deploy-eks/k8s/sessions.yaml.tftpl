@@ -1,0 +1,179 @@
+# Each session's sandbox, by agent-sandbox (kubernetes-sigs'): a namespace of their own; the SandboxTemplate an agent's
+# Sandbox is made from (its pod with no service account token, its key from the Secret ${prefix}-env, a 1Gi claim
+# for /workspace); a NetworkPolicy (ssh in from the default namespace only; out, DNS and public addresses only, no
+# private ones nor the node's metadata); the Role an agent's service account is bound to here; and a
+# ValidatingAdmissionPolicy letting a Sandbox in only as the template has it, or as it was.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${prefix}-sandbox
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: sandbox
+  namespace: ${prefix}-sandbox
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  podTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sandbox
+        app.kubernetes.io/part-of: ${prefix}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+      - name: sandbox
+        image: ${sandbox_image}
+        env:
+        - name: SSH_HOST_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ${prefix}-env
+              key: SANDBOX_HOST_KEY
+        - name: SSH_AUTHORIZED_KEYS
+          valueFrom:
+            secretKeyRef:
+              name: ${prefix}-env
+              key: SANDBOX_AUTHORIZED_KEYS
+        ports:
+        - containerPort: 22
+        readinessProbe:
+          tcpSocket:
+            port: 22
+          periodSeconds: 2
+        volumeMounts:
+        - name: v0
+          mountPath: /workspace
+  service: true
+  networkPolicyManagement: Unmanaged
+  volumeClaimTemplates:
+  - metadata:
+      name: v0
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox
+  namespace: ${prefix}-sandbox
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: default
+    ports:
+    - port: 22
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+        - 100.64.0.0/10
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sessions
+  namespace: ${prefix}-sandbox
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+rules:
+- apiGroups:
+  - agents.x-k8s.io
+  resources:
+  - sandboxes
+  verbs:
+  - get
+  - create
+  - patch
+  - delete
+- apiGroups:
+  - extensions.agents.x-k8s.io
+  resources:
+  - sandboxtemplates
+  resourceNames:
+  - sandbox
+  verbs:
+  - get
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ${prefix}-sandbox
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: extensions.agents.x-k8s.io/v1beta1
+    kind: SandboxTemplate
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - agents.x-k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - sandboxes
+  validations:
+  - expression: (has(object.spec.podTemplate) == has(params.spec.podTemplate) && (!has(object.spec.podTemplate) || object.spec.podTemplate
+      == params.spec.podTemplate)) || (request.operation == 'UPDATE' && (has(object.spec.podTemplate) == has(oldObject.spec.podTemplate)
+      && (!has(object.spec.podTemplate) || object.spec.podTemplate == oldObject.spec.podTemplate)))
+    message: a session's pod is its template's, or as it was
+  - expression: (has(object.spec.volumeClaimTemplates) == has(params.spec.volumeClaimTemplates) && (!has(object.spec.volumeClaimTemplates)
+      || object.spec.volumeClaimTemplates == params.spec.volumeClaimTemplates)) || (request.operation == 'UPDATE' && (has(object.spec.volumeClaimTemplates)
+      == has(oldObject.spec.volumeClaimTemplates) && (!has(object.spec.volumeClaimTemplates) || object.spec.volumeClaimTemplates
+      == oldObject.spec.volumeClaimTemplates)))
+    message: a session's claims is its template's, or as it was
+  - expression: (has(object.spec.service) == has(params.spec.service) && (!has(object.spec.service) || object.spec.service
+      == params.spec.service)) || (request.operation == 'UPDATE' && (has(object.spec.service) == has(oldObject.spec.service)
+      && (!has(object.spec.service) || object.spec.service == oldObject.spec.service)))
+    message: a session's service is its template's, or as it was
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ${prefix}-sandbox
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  policyName: ${prefix}-sandbox
+  validationActions:
+  - Deny
+  paramRef:
+    name: sandbox
+    namespace: ${prefix}-sandbox
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ${prefix}-sandbox

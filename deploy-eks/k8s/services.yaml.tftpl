@@ -1,0 +1,108 @@
+# The platform's services, in the default namespace: stock (an MCP server over Streamable HTTP on 8001, answering for
+# itself as an OAuth resource server: every call needs the issuer's token, for the audience, with stock/call; 401
+# without, its metadata saying where tokens are had) and traces (the OpenTelemetry collector, OTLP over gRPC on 4317,
+# to X-Ray). Their pods run as the default service account, which Pod Identity gives the role that sends traces.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stock
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stock
+      app.kubernetes.io/part-of: ${prefix}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stock
+        app.kubernetes.io/part-of: ${prefix}
+    spec:
+      containers:
+      - name: stock
+        image: ${stock_image}
+        args:
+        - python
+        - -m
+        - stock
+        env:
+        - name: STOCK_ISSUER
+          value: ${issuer}
+        - name: STOCK_JWKS
+          value: ${jwks}
+        - name: STOCK_AUDIENCE
+          value: "${audience}"
+        - name: STOCK_RESOURCE
+          value: http://stock:8001/mcp
+        - name: STOCK_SCOPES
+          value: stock/call
+        ports:
+        - containerPort: 8001
+        readinessProbe:
+          tcpSocket:
+            port: 8001
+          periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stock
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  selector:
+    app.kubernetes.io/name: stock
+    app.kubernetes.io/part-of: ${prefix}
+  ports:
+  - port: 8001
+    targetPort: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traces
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traces
+      app.kubernetes.io/part-of: ${prefix}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traces
+        app.kubernetes.io/part-of: ${prefix}
+    spec:
+      containers:
+      - name: traces
+        image: ${collector_image}
+        env:
+        - name: AOT_CONFIG_CONTENT
+          value: '{"extensions": {"health_check": {}}, "receivers": {"otlp": {"protocols": {"grpc": {"endpoint": "0.0.0.0:4317"}}}},
+            "exporters": {"awsxray": {"region": "${region}", "indexed_attributes": ["user.id", "gen_ai.conversation.id"]}},
+            "service": {"extensions": ["health_check"], "pipelines": {"traces": {"receivers": ["otlp"], "exporters": ["awsxray"]}}}}'
+        ports:
+        - containerPort: 4317
+        readinessProbe:
+          exec:
+            command:
+            - /healthcheck
+          periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: traces
+  labels:
+    app.kubernetes.io/part-of: ${prefix}
+spec:
+  selector:
+    app.kubernetes.io/name: traces
+    app.kubernetes.io/part-of: ${prefix}
+  ports:
+  - port: 4317
+    targetPort: 4317

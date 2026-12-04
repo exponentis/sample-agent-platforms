@@ -1,0 +1,8 @@
+# Auto Mode's network policy controller, turned on: without it a NetworkPolicy is accepted but not enforced.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amazon-vpc-cni
+  namespace: kube-system
+data:
+  enable-network-policy-controller: 'true'

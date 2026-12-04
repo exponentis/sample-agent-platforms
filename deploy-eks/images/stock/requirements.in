@@ -1,0 +1,7 @@
+# The stock server's own dependencies, pinned as the platform's images have them. Locked with hashes, for Linux on
+# amd64 and arm64, by lock.sh into requirements.txt.
+mcp==2.1.1
+pyjwt[crypto]==2.15.1
+cryptography==50.0.2
+starlette==1.10.0
+uvicorn==0.54.0

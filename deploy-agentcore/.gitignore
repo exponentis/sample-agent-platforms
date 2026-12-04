@@ -1,0 +1,9 @@
+# Settings, state, what's rendered: this deployment's, never in git. Terraform's state holds the agents' client
+# secret (identity/): keep it as you'd keep that secret.
+deploy.env
+out/
+**/.terraform/
+**/terraform.tfstate
+**/terraform.tfstate.backup
+**/.terraform.tfstate.lock.info
+**/*.tfplan

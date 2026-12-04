@@ -1,0 +1,111 @@
+# The platform on this machine, by Docker Compose: run by bin/up.sh (project name NAME, every value from deploy.env
+# and the secrets bin/up.sh makes in KEYS_DIR). Only the identity provider and S3 are published, on the loopback;
+# agents join the default network to reach the rest by their names.
+services:
+  # The stock MCP server, Streamable HTTP on :8001/mcp. It answers for itself as an OAuth resource server: every call
+  # needs a token of the issuer's, for `stock`, with the scope stock/call; its metadata says where tokens are had.
+  stock:
+    image: ${NAME:?}-stock:local
+    pull_policy: never
+    environment:
+      STOCK_ISSUER: http://identity.localhost:${IDENTITY_PORT:?}/realms/${NAME}
+      STOCK_JWKS: http://identity.localhost:${IDENTITY_PORT}/realms/${NAME}/protocol/openid-connect/certs
+      STOCK_AUDIENCE: stock
+      STOCK_ACTOR_CLAIM: azp
+      STOCK_RESOURCE: http://stock:8001/mcp
+      STOCK_SCOPES: stock/call
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8001'"]
+      interval: 2s
+      retries: 30
+    depends_on:
+      identity:
+        condition: service_healthy
+
+  # Postgres, for agents that keep something in it: a database and a role each, made by an agent's own deploy.
+  postgres:
+    image: postgres:17
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?the secrets bin/up.sh makes}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+
+  # S3, by SeaweedFS: one identity, the agents', reading and writing in BUCKET alone (KEYS_DIR/s3.json).
+  objects:
+    image: chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    command: ["server", "-dir=/data", "-s3", "-s3.port=${OBJECTS_PORT:?}", "-s3.config=/etc/seaweedfs/s3.json"]
+    volumes:
+      - objects:/data
+      - ${KEYS_DIR:?}/s3.json:/etc/seaweedfs/s3.json:ro
+    ports:
+      - 127.0.0.1:${OBJECTS_PORT}:${OBJECTS_PORT}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${OBJECTS_PORT}/healthz"]
+      interval: 2s
+      retries: 30
+    networks:
+      default:
+        aliases: [objects.localhost]
+
+  # The identity provider, Keycloak: the realm NAME imported at its first start (KEYS_DIR/realm.json), on the same
+  # address inside and outside, so a token's issuer is one: http://identity.localhost:IDENTITY_PORT.
+  identity:
+    image: quay.io/keycloak/keycloak:26.8@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    command: ["start-dev", "--import-realm"]
+    volumes:
+      - identity:/opt/keycloak/data
+      - ${KEYS_DIR}/realm.json:/opt/keycloak/data/import/realm.json:ro
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${IDENTITY_ADMIN_PASSWORD:?the secrets bin/up.sh makes}
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: ${IDENTITY_PORT}
+      KC_HOSTNAME: http://identity.localhost:${IDENTITY_PORT}
+    ports:
+      - 127.0.0.1:${IDENTITY_PORT}:${IDENTITY_PORT}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/${IDENTITY_PORT}'"]
+      interval: 2s
+      retries: 60
+    networks:
+      default:
+        aliases: [identity.localhost]
+
+  # The sandbox maker: each session's sandbox, a container of the sandbox image on the sandboxes' network, reached
+  # by ssh. The one service holding Docker's socket; only callers with its key are answered. It's on the sandboxes'
+  # network alone: an agent joins that network to reach it (http://sandbox:8080) and its sandboxes.
+  sandbox:
+    image: ${NAME}-sandbox-maker:local
+    pull_policy: never
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      SSH_HOST_KEY: ${SANDBOX_HOST_KEY:?the secrets bin/up.sh makes}
+      SSH_AUTHORIZED_KEYS: ${SANDBOX_AUTHORIZED_KEYS:?the secrets bin/up.sh makes}
+      SANDBOX_IMAGE: ${NAME}-sandbox:local
+      SANDBOX_NETWORK: ${NAME}_sandbox
+      SANDBOX_PREFIX: ${NAME}-sandbox
+      SANDBOX_MAKER_KEY: ${SANDBOX_MAKER_KEY:?the secrets bin/up.sh makes}
+      SANDBOX_PASSED: SSH_HOST_KEY,SSH_AUTHORIZED_KEYS
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8080'"]
+      interval: 2s
+      retries: 30
+    networks:
+      - sandbox
+
+volumes:
+  postgres: {}
+  objects: {}
+  identity: {}
+
+networks:
+  # The sandboxes' network, made by bin/up.sh and kept by bin/down.sh (a stopped sandbox starts again on it);
+  # bin/down.sh --all removes it with the sandboxes.
+  sandbox:
+    name: ${NAME}_sandbox
+    external: true
